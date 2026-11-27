@@ -2706,5 +2706,5 @@ loss, ×8 first, 2026-11-27; the details are defaults taken without a separate q
 - **Model step alone:** 969 img/s for the prior model against 1,271 for the reference layout.
 - **A 512-sample smoke run on real data** works: every loss term is logged, and the heatmap
   loss falls (0.0059 → 0.0034 in two epochs).
-- **Untrained fine stage:** with a learning rate of 0, the prior model's val loss equals its
-  start model's to every digit. This checks the zero start.
+- **Untrained fine stage:** in the CPU test with tiny models and a learning rate of 0, the
+  prior model's val loss equals its start model's to every digit. This checks the zero start.

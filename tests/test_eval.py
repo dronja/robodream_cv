@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 import numpy.typing as npt
 import pyarrow.parquet as pq
@@ -25,7 +26,7 @@ from facehall.cli import main
 from facehall.data.config import DataConfig, DegradeConfig, NoiseConfig, StageConfig
 from facehall.data.dataset import AlignedFaces
 from facehall.eval.cli import load_model
-from facehall.eval.config import EvalConfig, MetricsConfig, validate_eval
+from facehall.eval.config import EvalConfig, MetricsConfig, SkinToneConfig, validate_eval
 from facehall.eval.landmarks import LandmarkError, interocular, nme
 from facehall.eval.metrics import (
     ARCFACE_SIZE,
@@ -43,6 +44,14 @@ from facehall.eval.runner import (
     evaluate_model,
     identity_fingerprint,
     input_digest,
+)
+from facehall.eval.skintone import (
+    UNKNOWN,
+    crop_ita,
+    group_names,
+    ita,
+    person_ita,
+    tone_groups,
 )
 from facehall.models import ModelConfig, build_model
 from facehall.train import ExperimentConfig, SmokeConfig, TrainConfig, train
@@ -473,3 +482,84 @@ def test_landmark_threshold_is_checked(root: Path, tmp_path: Path) -> None:
     config = protocol(root, tmp_path)
     with pytest.raises(ValueError, match="landmark_threshold"):
         validate_eval(replace(config, metrics=MetricsConfig(lpips="", landmark_threshold=1.5)))
+
+
+def test_ita_of_known_colours() -> None:
+    angles = ita([[70.0, 10.0, 20.0], [50.0, 0.0, 30.0], [40.0, 3.0, 2.0], [60.0, 20.0, -5.0]], 5.0)
+    assert angles[0] == pytest.approx(45.0)  # atan2(20, 20)
+    assert angles[1] == pytest.approx(0.0)
+    assert np.isnan(angles[2])  # chroma below 5: grey
+    assert np.isnan(angles[3])  # bluish (b* < 0)
+
+
+def test_crop_ita_reads_the_cheeks() -> None:
+    size = 128
+    points = np.asarray(CELEBA_TEMPLATE) * size - 0.5
+    image = np.zeros((size, size, 3), np.uint8)
+    image[...] = (30, 60, 200)  # blue everywhere else
+    skin = (205, 160, 130)
+    for eye, mouth in ((0, 3), (1, 4)):
+        x, y = np.rint(points[eye] + 0.5 * (points[mouth] - points[eye])).astype(int)
+        image[y - 8 : y + 9, x - 8 : x + 9] = skin
+    pixel = np.asarray([[skin]], np.float32) / 255.0
+    lab = cv2.cvtColor(pixel, cv2.COLOR_RGB2LAB)[0, 0]
+    expected = np.degrees(np.arctan2(lab[0] - 50.0, lab[2]))
+    tensor = torch.from_numpy(image).permute(2, 0, 1)[None].float() / 255.0
+    found = crop_ita(tensor, points[None], position=0.5, size=0.15, min_chroma=5.0)
+    assert found[0] == pytest.approx(expected, abs=1e-4)
+    grey = torch.full_like(tensor, 0.5)
+    assert np.isnan(crop_ita(grey, points[None], position=0.5, size=0.15, min_chroma=5.0)[0])
+
+
+def test_people_and_groups() -> None:
+    person = person_ita([50.0, 60.0, np.nan, 5.0, np.nan], [1, 1, 1, 2, 3])
+    np.testing.assert_array_equal(person[:4], [55.0, 55.0, 55.0, 5.0])
+    assert np.isnan(person[4])  # a person without an ITA
+    groups = tone_groups([55.0, 41.0, 20.0, 10.0, -40.0, np.nan], [41.0, 10.0])
+    np.testing.assert_array_equal(groups, [0, 1, 1, 2, 2, UNKNOWN])
+    assert group_names([41.0, 10.0]) == ["ita_above_41", "ita_10_to_41", "ita_10_or_below"]
+    assert group_names([28.5, -30.0]) == [
+        "ita_above_28.5",
+        "ita_minus_30_to_28.5",
+        "ita_minus_30_or_below",
+    ]
+
+
+def test_skin_tone_settings_are_checked(root: Path, tmp_path: Path) -> None:
+    config = protocol(root, tmp_path)
+    for tone, match in (
+        (SkinToneConfig(bounds=[10.0, 41.0]), "descending"),
+        (SkinToneConfig(bounds=[]), "descending"),
+        (SkinToneConfig(position=1.5), "position"),
+        (SkinToneConfig(size=0.0), "size"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            validate_eval(replace(config, metrics=MetricsConfig(lpips="", skin_tone=tone)))
+
+
+def test_protocol_run_with_skin_tone(root: Path, tmp_path: Path) -> None:
+    model = build_model(ModelConfig(name="bicubic"), 4, 8)
+    info = {"name": "bicubic", "parameters": 0}
+    before = protocol(root, tmp_path)  # an evaluation from before the groups existed
+    evaluate_model(model, before, "older", info, metrics=({"psnr_y": psnr_y}, None))
+    # bounds that put the smooth synthetic patterns into more than one group
+    tone = SkinToneConfig(enabled=True, bounds=[60.0, 0.0], min_chroma=0.0)
+    config = replace(before, metrics=MetricsConfig(lpips="", skin_tone=tone))
+    out = evaluate_model(model, config, "bicubic", info, metrics=({"psnr_y": psnr_y}, None))
+    summary = json.loads((out / "metrics.json").read_text())
+    table = pq.read_table(out / "per_image.parquet").to_pydict()
+    groups = np.array(table["skin_tone"])
+    names = ["ita_above_60", "ita_0_to_60", "ita_0_or_below"]
+    for code, name in enumerate(names):
+        assert summary["subsets"][name]["count"] == int((groups == code).sum())
+    assert sum(summary["subsets"][n]["count"] for n in names) == int((groups != UNKNOWN).sum())
+    np.testing.assert_array_equal(table["ita_person"], table["ita"])  # one image per person here
+    people = summary["skin_tone_people"]
+    assert sum(people.values()) == len(groups)
+    assert summary["metric_setup"]["skin_tone"]["groups"] == names
+    report = render(collect(tmp_path))
+    present = [n for n in names if summary["subsets"][n]["count"]]
+    assert present
+    for name in present:
+        row = next(line for line in report.splitlines() if f"`{name}`" in line)
+        assert "| — |" in row or row.rstrip().endswith("— |")

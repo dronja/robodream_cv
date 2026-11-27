@@ -12,12 +12,24 @@ LPIPS_NETS = ("alex", "vgg", "squeeze")
 
 
 @dataclass
+class SkinToneConfig:
+    """Apparent skin-tone subgroups from the ITA of the HR crops (``facehall.eval.skintone``)."""
+
+    enabled: bool = False
+    bounds: list[float] = field(default_factory=lambda: [41.0, 10.0])  # ITA degrees, descending
+    position: float = 0.5  # cheek patch centre: this fraction of the way from eye to mouth corner
+    size: float = 0.15  # half the patch side, in interocular distances
+    min_chroma: float = 5.0  # CIELAB chroma below which a cheek counts as grey (no ITA)
+
+
+@dataclass
 class MetricsConfig:
     lpips: str = "alex"  # LPIPS backbone (LPIPS_NETS); "" disables LPIPS
     identity: str = ""  # path of the recognition model (ONNX); "" disables ID similarity
     identity_threads: int = 0  # CPU threads for the recognition model; 0: ONNX Runtime default
     landmarks: str = ""  # path of the YuNet weights for the landmark error (NME, D42); "": off
     landmark_threshold: float = 0.3  # YuNet score above which a detection counts for the NME
+    skin_tone: SkinToneConfig = field(default_factory=SkinToneConfig)  # subgroups (D43)
 
 
 @dataclass
@@ -59,6 +71,14 @@ def validate_eval(config: EvalConfig) -> None:
         raise ValueError(
             f"metrics.landmark_threshold must be in [0, 1], got {config.metrics.landmark_threshold}"
         )
+    tone = config.metrics.skin_tone
+    bounds = list(tone.bounds)
+    if not bounds or any(high <= low for high, low in zip(bounds, bounds[1:], strict=False)):
+        raise ValueError(f"metrics.skin_tone.bounds must be descending and not empty, got {bounds}")
+    if not 0.0 <= tone.position <= 1.0:
+        raise ValueError(f"metrics.skin_tone.position must be in [0, 1], got {tone.position}")
+    if tone.size <= 0.0 or tone.min_chroma < 0.0:
+        raise ValueError("metrics.skin_tone.size must be positive and min_chroma not negative")
     for name, value, lowest in (
         ("batch_size", config.batch_size, 1),
         ("workers", config.workers, 0),

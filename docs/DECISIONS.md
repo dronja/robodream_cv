@@ -2653,3 +2653,58 @@ tone (`facehall.eval.skintone`, `metrics.skin_tone` in the eight synthetic proto
   and photos in warm, dim light.
 - **Small darkest group:** 55 people on test, so its means are uncertain. Its uncertainty is
   estimated by resampling people.
+
+### D44 — The prior-guided model at ×8: design and selection rule
+**Decision** (the user chose landmark heatmaps of the five CelebA points with a facial component
+loss, ×8 first, 2026-11-27; the details are defaults taken without a separate question):
+- **Model** `prior` (`facehall.models.prior.PriorSR`, `configs/model/prior.yaml`), after FSRNet
+  (arXiv:1711.10703):
+  - **coarse:** an SRResNet-v2 of the reference layout, started from the ×8 reference (D25) by
+    `train.init_part: coarse`;
+  - **prior:** five landmark heatmaps at stride 4 (32 × 32), from a small encoder of the coarse
+    SR (two stride-2 convolutions, 4 residual blocks of 64 channels);
+  - **fine:** an encoder of the coarse SR at 64 × 64, joined with the heatmaps, 8 residual
+    blocks and a ×2 upsampling to a correction of the coarse SR. The correction's last layer
+    starts at zero, so training starts exactly at the reference's output;
+  - 2,783,243 parameters at ×8, against 1,665,283 for the reference.
+- **Losses:** the reference's (L1 1.0, robust identity 0.1), plus:
+  - L1 of the coarse SR (weight 1.0);
+  - MSE of the heatmaps against Gaussians at the annotated landmarks (sigma 1 heatmap pixel);
+  - L1 inside boxes around the eyes (side 0.6 of the eye distance) and the mouth (1.0 × 0.5),
+    each resampled to a fixed size.
+- **Data:** each training sample now carries its landmarks, moved by the same jitter and flip as
+  the crop (`AlignedFaces`, `landmarks`).
+- **Training:** the reference recipe otherwise: Adam 1e-4 with cosine decay, EMA 0.999, batch
+  16, 2 epochs, bf16; `best` is the last epoch.
+
+**Selection on val** (rule set before the runs):
+- **Variants:** heatmap weight 1.0 with component weight 0, 1 and 3.
+- **The reference:** the ×8 reference, evaluated on the same val protocols.
+- **A variant qualifies** if it passes, against the reference:
+  - the D23 checks on val light and medium (lower LPIPS, higher ID similarity, PSNR-Y at most
+    0.3 dB lower, subgroup ID at most 0.01 lower);
+  - the D26 KID check on WIDER `val`;
+  - the D28 spectral limit.
+- **Among the qualifying,** the one with the highest mean ID similarity on light and medium is
+  run again from a clean commit and evaluated on test.
+- **NME and the skin-tone groups** (D42, D43) are reported for every variant. They join the
+  rule only once their gate thresholds are decided.
+
+**Why:**
+- **Prior:** the ×8 identity gains have stalled. Every perceptual weight lowered ID (PR 3.9,
+  3.10), and the pipeline loses most of its ID to the alignment at LR resolution (PR 4.2).
+  Explicit facial structure is the remaining lever named in `CLAUDE.md` §9.
+- **Five-point heatmaps:** the annotation CelebA has. Parsing maps would need CelebAMask-HQ
+  (non-commercial, a separate decision).
+- **Starting at the reference's output** makes the comparison about what the prior adds, and
+  keeps a run within the 2 epochs of the reference recipe.
+- **Component loss as L1:** the adversarial term failed at these sizes (PR 3.2), and GFPGAN's
+  component discriminators would bring it back. L1 inside the boxes only gives the eyes and the
+  mouth more weight.
+
+**Measured before the runs** (RTX 6000 Ada, batch 16, bf16):
+- **Model step alone:** 969 img/s for the prior model against 1,271 for the reference layout.
+- **A 512-sample smoke run on real data** works: every loss term is logged, and the heatmap
+  loss falls (0.0059 → 0.0034 in two epochs).
+- **Untrained fine stage:** with a learning rate of 0, the prior model's val loss equals its
+  start model's to every digit. This checks the zero start.

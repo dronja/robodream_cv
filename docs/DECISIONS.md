@@ -2475,3 +2475,45 @@ user chose:
 - the whole flow in a headless Chrome on synthetic CelebA scenes and a synthetic clip
   (×4 and ×8, a folder, a video, an error, both languages, both themes, 1440 and 390 px wide).
   The screenshots stay local (D19).
+
+### D42 — The landmark error (NME) with YuNet's five points
+**Decision** (the user chose YuNet, 2026-11-27; the details are defaults taken without a separate
+question): every synthetic evaluation also reports the NME of five facial landmarks.
+- **Points:** the eye centres, the nose tip and the mouth corners that YuNet (D31) finds in the
+  SR crop and in the HR crop, at the crop's size (no upscale), score threshold 0.3. Of several
+  detections, the one closest to where the template puts the landmarks of an aligned crop.
+- **Per image:** the mean distance between matching SR and HR points, over the distance between
+  the annotated eye centres in the HR crop (CelebA landmarks carried by the alignment; median
+  31.8 px). Lower is better.
+- **No face** in SR or HR: no NME for that image. `metrics.json` counts such images
+  (`missing`) and averages over the rest.
+- **Protocols:** `metrics.landmarks` in the eight synthetic protocols (`configs/eval/`). The
+  inputs and their digests do not change.
+- **Not in the gate yet:** its thresholds are set after the current references are measured,
+  as for D23.
+
+**Why:**
+- **YuNet** is already approved and downloaded (MIT, D31): no new weights. A 68- or 98-point
+  model would add the face contour and the brows, but needs new weights and a license review.
+- **YuNet on HR as the reference,** not the CelebA annotations: YuNet's points follow its own
+  convention, 0.094 of the eye distance away from the CelebA ones on HR crops. Against HR
+  detections that offset cancels, so the NME measures how far the SR moves the features as the
+  same detector sees them.
+- **No upscale:** at 128 px the face has about 32 px between the eyes. A ×2 upscale was not
+  better and took three times as long.
+
+**Calibration** (2,000 HR test crops; changes applied to the HR crop itself, NME against HR):
+
+| Change | Mean NME | Median |
+|---|---:|---:|
+| JPEG quality 95 | 0.009 | 0.005 |
+| JPEG quality 75 | 0.022 | 0.013 |
+| Gaussian blur, sigma 1 px | 0.037 | 0.026 |
+| Gaussian blur, sigma 2 px | 0.064 | 0.055 |
+| shift by 0.5 px | 0.031 | 0.021 |
+| shift by 1 px | 0.051 | 0.042 |
+
+- YuNet follows a 1 px shift by 0.96 px on average; the NME of a pure 1 px shift would be
+  0.031, and the rest is the detector's noise.
+- All 2,000 HR crops of the calibration had a face.
+- **Cost:** about 0.6 ms per crop on one CPU thread, about 30 s per protocol.

@@ -156,7 +156,7 @@ As of 2026-11-27:
     confirmation; there is no GitHub release.
 - **User guide** `docs/USAGE.md`: every command and option, checked against the code and one
   real run (PR #44, `4f17d5d`).
-- **Web interface** `facehall ui` (PR 5.6, in review; branch `feat/ui`; D41): Material Design 3,
+- **Web interface** `facehall ui` (PR 5.6, PR #45, `4fffb17`; D41): Material Design 3,
   English and Ukrainian. It chooses photos, videos and folders on this computer, runs the
   enhancement in a queue, compares each result with its original and writes the outputs to a
   folder per run (§9).
@@ -220,6 +220,7 @@ robodream_cv/
 │   │                          # gate.py (quality gate, D23, D26, D28),
 │   │                          # spectrum.py (periodic-pattern check, D28),
 │   │                          # detection.py (detection and alignment measures, D31),
+│   │                          # landmarks.py (NME of five YuNet points, D42),
 │   │                          # endtoend.py (pipeline on synthetic scenes, PR 4.2),
 │   │                          # temporal.py (flicker on synthetic clips, PR 4.5)
 │   ├── pipeline.py            # end-to-end inference: detect, align, restore, paste back (PR 4.2);
@@ -1769,7 +1770,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
       - It parallelises poorly: 1.7–1.8× faster on 32 threads than on one. A container limited
         to 4 cores is at most 8% slower than the full machine.
     - **PNG encoding** of the 133 MP answer to an ×8 frame takes 1.7 s; JPEG takes 0.25 s.
-- **The web interface (PR 5.6, in review).** Decision, defaults and reasons in `DECISIONS.md`
+- **The web interface (PR 5.6, done).** Decision, defaults and reasons in `DECISIONS.md`
   (D41); the user's guide in `USAGE.md` §6.
   - **Command:** `facehall ui` serves a page on `127.0.0.1:8100` and opens it in the browser.
   - **The page** (`facehall.ui`, `static/`, about 110 kB in five files):

@@ -6,7 +6,8 @@ Output directory ``<output>/<protocol>/<split>/<model label>/``:
   (git commit, versions, device, checkpoint and recognition-model checksums, dataset counts),
   and ``spectrum``: the SR / HR power-spectrum ratios over all images, a periodic-pattern check
   (``facehall.eval.spectrum``, D28);
-- ``per_image.parquet``: every metric per image, with the ``padded``, ``blurry`` and subgroup
+- ``per_image.parquet``: every metric per image (``nme`` is NaN where no face was found), with
+  the ``padded``, ``blurry`` and subgroup
   columns and the drawn degradation parameters (``degradation``, JSON), so other breakdowns need
   no re-run;
 - ``samples/``: SR crops of the grid samples. LR and HR of the same samples go to
@@ -46,8 +47,10 @@ import torch
 from PIL import Image
 from torch import nn
 
+from facehall.align import YuNet
 from facehall.data.dataset import TEMPLATES, AlignedFaces
 from facehall.eval.config import EvalConfig, validate_eval
+from facehall.eval.landmarks import LandmarkError, interocular
 from facehall.eval.metrics import (
     ArcFaceOnnx,
     IdentitySimilarity,
@@ -70,7 +73,8 @@ from facehall.train.trainer import (
 log = logging.getLogger(__name__)
 
 Metric = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
-METRIC_NAMES = ("psnr_y", "ssim_y", "lpips", "identity")
+METRIC_NAMES = ("psnr_y", "ssim_y", "lpips", "identity", "nme")
+PARTIAL = ("nme",)  # metrics an image may lack (no face found); their means skip such images
 CACHE = "_cache"  # under the output root; not a protocol directory
 CPU = torch.device("cpu")
 
@@ -155,6 +159,14 @@ def build_metrics(
     return metrics, identity
 
 
+def build_landmarks(config: EvalConfig) -> LandmarkError | None:
+    """The landmark error (NME, D42) if the protocol enables it."""
+    if not config.metrics.landmarks:
+        return None
+    detector = YuNet(config.metrics.landmarks, score_threshold=config.metrics.landmark_threshold)
+    return LandmarkError(detector.detect, TEMPLATES[config.data.template], config.data.hr_size)
+
+
 def evaluate_model(
     model: nn.Module,
     config: EvalConfig,
@@ -162,10 +174,13 @@ def evaluate_model(
     model_info: dict[str, Any],
     *,
     metrics: tuple[dict[str, Metric], IdentitySimilarity | None] | None = None,
+    landmarks: LandmarkError | None = None,
 ) -> Path:
     """Score ``model`` on the protocol ``config``; returns the output directory.
 
-    ``metrics`` defaults to the ones enabled in ``config`` (``build_metrics``).
+    ``metrics`` defaults to the ones enabled in ``config`` (``build_metrics``), and then the
+    landmark error too (``build_landmarks``); with ``metrics`` given, ``landmarks`` is used as
+    given.
     """
     validate_eval(config)
     device = resolve_device(config.device)
@@ -173,7 +188,10 @@ def evaluate_model(
         cv2.setNumThreads(1)  # before the DataLoader workers fork (docs/PROJECT.md §9)
     dataset = protocol_dataset(config)
     subgroups = {name: dataset.column(name).astype(bool) for name in config.subgroups}
-    scores, identity = metrics if metrics is not None else build_metrics(config, device)
+    if metrics is None:
+        metrics, landmarks = build_metrics(config, device), build_landmarks(config)
+    scores, identity = metrics
+    eye_distance = interocular(dataset.crop_landmarks()) if landmarks is not None else None
     model = model.to(device).eval()
     out = Path(config.output) / config.name / config.split / label
     (out / "samples").mkdir(parents=True, exist_ok=True)
@@ -185,7 +203,11 @@ def evaluate_model(
     hr_embeddings: list[npt.NDArray[np.float64]] = []
     spectrum = SpectrumRatio(config.data.hr_size, config.data.hr_size, device)
 
-    names = [*scores, *(["identity"] if identity is not None else [])]
+    names = [
+        *scores,
+        *(["identity"] if identity is not None else []),
+        *(["nme"] if landmarks is not None else []),
+    ]
     values: dict[str, list[npt.NDArray[np.float64]]] = {name: [] for name in names}
     indices: list[npt.NDArray[np.int64]] = []
     padded: list[npt.NDArray[np.float64]] = []
@@ -209,6 +231,8 @@ def evaluate_model(
                 hr_embedding = cached[batch_indices] if cached is not None else identity.embed(hr)
                 hr_embeddings.append(hr_embedding)
                 values["identity"].append(cosine(identity.embed(sr), hr_embedding))
+            if landmarks is not None and eye_distance is not None:
+                values["nme"].append(landmarks(sr, hr, eye_distance[batch_indices]))
             indices.append(batch_indices)
             padded.append(batch["padded"].double().numpy())
             blurry.append(batch["blurry"].numpy())
@@ -252,7 +276,7 @@ def evaluate_model(
         "dataset": dataset.describe(),
         "inputs_sha256": digest,
         "manifest": manifest_info(Path(config.data.root)),
-        "metric_setup": metric_setup(config),
+        "metric_setup": metric_setup(config, landmarks is not None),
         "subsets": subsets,
         "spectrum": spectral,
     }
@@ -332,16 +356,23 @@ def summarize(
         stats: dict[str, Any] = {"count": int(mask.sum())}
         for metric in metric_names:
             selected = columns[metric][mask]
-            stats[metric] = (
+            missing = 0
+            if metric in PARTIAL:
+                kept = np.isfinite(selected)
+                missing, selected = int((~kept).sum()), selected[kept]
+            entry: dict[str, Any] | None = (
                 {"mean": float(selected.mean()), "std": float(selected.std())}
                 if len(selected)
                 else None
             )
+            if entry is not None and metric in PARTIAL:
+                entry["missing"] = missing
+            stats[metric] = entry
         result[subset] = stats
     return result
 
 
-def metric_setup(config: EvalConfig) -> dict[str, Any]:
+def metric_setup(config: EvalConfig, nme: bool = False) -> dict[str, Any]:
     setup: dict[str, Any] = {
         "sr_quantized_to_8_bit": True,
         "psnr_y": "luma Y of BT.601 in [16, 235], peak 255, no border crop",
@@ -357,6 +388,22 @@ def metric_setup(config: EvalConfig) -> dict[str, Any]:
             "model": str(path),
             "sha256": file_sha256(path),
             "alignment": "fixed similarity from the crop template to InsightFace arcface_dst",
+        }
+    if nme:
+        setup["nme"] = {
+            "detector": (
+                {
+                    "model": str(Path(config.metrics.landmarks)),
+                    "sha256": file_sha256(Path(config.metrics.landmarks)),
+                    "score_threshold": config.metrics.landmark_threshold,
+                }
+                if config.metrics.landmarks
+                else "injected"
+            ),
+            "points": "5 (eye centres, nose tip, mouth corners), detected in SR and in HR",
+            "detection": "the one whose landmarks lie closest to the crop template's",
+            "normalization": "distance of the annotated eye centres in the HR crop",
+            "missing": "images without a face in SR or HR have no NME and are counted",
         }
     return setup
 

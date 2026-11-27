@@ -122,6 +122,20 @@ class AlignedFaces(Dataset[Sample]):
         """A manifest column for the kept rows, in dataset order (e.g. ``attr_male``)."""
         return np.asarray(self._table.column(name).to_numpy(zero_copy_only=False))
 
+    def crop_landmarks(self) -> npt.NDArray[np.float64]:
+        """(N, 5, 2) annotated landmarks in the HR crop of each sample, without augmentation.
+
+        Pixel-centre coordinates of the crop, in the manifest's order (eyes, nose, mouth
+        corners); the evaluation normalizes its landmark error by the eye distance (D42).
+        """
+        points = self._table.column("landmarks").combine_chunks().flatten().to_numpy()
+        landmarks = np.asarray(points, dtype=np.float64).reshape(-1, 5, 2)
+        linear, shift = self._matrices[:, :, :2], self._matrices[:, :, 2]
+        result: npt.NDArray[np.float64] = (
+            np.einsum("nij,nkj->nki", linear, landmarks) + shift[:, None, :]
+        )
+        return result
+
     def __getitem__(self, index: int) -> Sample:
         size = self.config.hr_size
         rng = np.random.default_rng(

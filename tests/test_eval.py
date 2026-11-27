@@ -20,12 +20,13 @@ import pyarrow.parquet as pq
 import pytest
 import torch
 
-from facehall.align import CELEBA_TEMPLATE
+from facehall.align import CELEBA_TEMPLATE, Face, transform_points
 from facehall.cli import main
 from facehall.data.config import DataConfig, DegradeConfig, NoiseConfig, StageConfig
 from facehall.data.dataset import AlignedFaces
 from facehall.eval.cli import load_model
 from facehall.eval.config import EvalConfig, MetricsConfig, validate_eval
+from facehall.eval.landmarks import LandmarkError, interocular, nme
 from facehall.eval.metrics import (
     ARCFACE_SIZE,
     ARCFACE_TEMPLATE_112,
@@ -387,3 +388,88 @@ def test_download_keeps_a_single_file(tmp_path: Path) -> None:
 def test_reproduce_script_parses() -> None:
     script = Path(__file__).resolve().parents[1] / "scripts" / "reproduce_phase1.sh"
     subprocess.run(["bash", "-n", str(script)], check=True)
+
+
+class BrightnessLandmarks:
+    """A stand-in for YuNet on 32 px crops: the template landmarks shifted right by the mean
+    brightness in px, plus a decoy face far away; no face in a near-black image."""
+
+    def __init__(self) -> None:
+        self.template = np.asarray(CELEBA_TEMPLATE) * 32 - 0.5
+
+    def __call__(self, image: npt.NDArray[np.uint8]) -> list[Face]:
+        assert image.shape == (32, 32, 3) and image.dtype == np.uint8
+        level = float(image.mean()) / 255.0
+        if level < 0.05:
+            return []
+        decoy = Face((0.0, 0.0, 4.0, 4.0), self.template + 20.0, 0.99)
+        face = Face((8.0, 8.0, 16.0, 16.0), self.template + np.array([level, 0.0]), 0.5)
+        return [decoy, face]
+
+
+def test_nme_of_known_points() -> None:
+    reference = np.zeros((2, 5, 2))
+    found = reference.copy()
+    found[0, :, 0] = 3.0  # every point 3 px off
+    found[1, 0] = (4.0, 0.0)  # one point 4 px off
+    distance = np.array([30.0, 40.0])
+    np.testing.assert_allclose(nme(found, reference, distance), [0.1, 0.02])
+    found[1, 2] = np.nan
+    assert np.isnan(nme(found, reference, distance)[1])
+    eyes = np.zeros((1, 5, 2))
+    eyes[0, 1] = (3.0, 4.0)
+    np.testing.assert_allclose(interocular(eyes), [5.0])
+
+
+def test_landmark_error_takes_the_face_at_the_template() -> None:
+    metric = LandmarkError(BrightnessLandmarks(), CELEBA_TEMPLATE, 32)
+    hr = torch.full((2, 3, 32, 32), 0.5)
+    sr = hr.clone()
+    sr[0] = 1.0  # brighter: the points move 0.5 px to the right
+    sr[1] = 0.0  # no face
+    found = metric.find(sr)
+    np.testing.assert_allclose(found[0], metric.expected + np.array([1.0, 0.0]))
+    assert np.isnan(found[1]).all()
+    error = metric(sr, hr, np.array([10.0, 10.0]))
+    assert error[0] == pytest.approx((1.0 - 128 / 255) / 10.0)
+    assert np.isnan(error[1])
+
+
+def test_crop_landmarks_follow_the_alignment(root: Path) -> None:
+    dataset = AlignedFaces(DataConfig(root=str(root), hr_size=32), DegradeConfig(), "test", 4)
+    crop = dataset.crop_landmarks()
+    assert crop.shape == (TEST_SAMPLES, 5, 2)
+    source = np.asarray(dataset.column("landmarks").tolist(), dtype=np.float64).reshape(-1, 5, 2)
+    for index in range(TEST_SAMPLES):
+        matrix = dataset._matrices[index]
+        np.testing.assert_allclose(crop[index], transform_points(matrix, source[index]))
+    template = np.asarray(CELEBA_TEMPLATE) * 32 - 0.5
+    assert np.abs(crop - template).max() < 1.5  # aligned to the template, up to the residual
+
+
+def test_protocol_run_with_landmark_error(root: Path, tmp_path: Path) -> None:
+    config = protocol(root, tmp_path)
+    model = build_model(ModelConfig(name="bicubic"), 4, 8)
+    landmarks = LandmarkError(BrightnessLandmarks(), CELEBA_TEMPLATE, 32)
+    out = evaluate_model(
+        model,
+        config,
+        "bicubic",
+        {"name": "bicubic", "parameters": 0},
+        metrics=({"psnr_y": psnr_y}, None),
+        landmarks=landmarks,
+    )
+    summary = json.loads((out / "metrics.json").read_text())
+    stats = summary["subsets"]["all"]["nme"]
+    table = pq.read_table(out / "per_image.parquet").to_pydict()
+    values = np.array(table["nme"], dtype=np.float64)
+    assert stats["missing"] == int(np.isnan(values).sum())
+    assert stats["mean"] == pytest.approx(np.nanmean(values))
+    assert summary["metric_setup"]["nme"]["detector"] == "injected"
+    assert "| NME ↓ |" in render(collect(tmp_path))
+
+
+def test_landmark_threshold_is_checked(root: Path, tmp_path: Path) -> None:
+    config = protocol(root, tmp_path)
+    with pytest.raises(ValueError, match="landmark_threshold"):
+        validate_eval(replace(config, metrics=MetricsConfig(lpips="", landmark_threshold=1.5)))

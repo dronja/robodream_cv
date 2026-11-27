@@ -2572,3 +2572,84 @@ defaults chosen here). On light and medium, against the reference:
   failed: the ESRGAN recipe and the PR 3.3 models at both scales. The PR 3.3 ×8 model had
   passed D23 and was rejected by hand for its pattern (D24), so this is now the third automatic
   check that rejects it, after D26 and D28.
+
+### D43 — Apparent skin-tone subgroups from the ITA (amends D10)
+**Decision** (the user chose an ITA estimate, 2026-11-27; the details are defaults taken without
+a separate question): every synthetic evaluation also reports three subgroups of apparent skin
+tone (`facehall.eval.skintone`, `metrics.skin_tone` in the eight synthetic protocols).
+- **Per image:** the Individual Typology Angle, `atan2(L* − 50, b*)` in degrees, of the median
+  CIELAB colour of two cheek patches of the HR crop. Each patch is a square of side 0.3
+  interocular distances plus one pixel. Its centre is halfway from an eye centre to the mouth
+  corner below it, using the CelebA landmarks carried into the crop. A cheek colour with
+  chroma below 5, or with b* ≤ 0, gives no ITA.
+- **Per person:** the median ITA of the person's images in the evaluated split.
+- **Groups**, by the person's median: ITA above 41°, 10° to 41°, and 10° or below
+  (`ita_above_41`, `ita_10_to_41`, `ita_10_or_below`). The bounds merge the six ITA classes of
+  Chardon et al. (1991) in pairs: very light and light, intermediate and tan, brown and dark.
+- **Not in the gate yet:** its thresholds are set after the references are measured, as for
+  D23.
+- **The WIDER protocols** have no identities, so they get no groups.
+
+**Why:**
+- **No annotation source:** D10 looked for one; none with known terms is in use. An estimate
+  from the HR photos needs no new data or weights.
+- **ITA** is a published colorimetric scale. The class bounds (above 55°, 41–55°, 28–41°,
+  10–28°, −30–10°, below −30°) were checked in a secondary source that cites Chardon et al.
+  1991 ([arXiv:2604.02055](https://arxiv.org/pdf/2604.02055)); the 1991 paper itself was not
+  opened, *needs verification*. ITA was defined for colorimeter readings of skin, not for
+  photos, and it is not equivalent to Fitzpatrick skin types. The groups are therefore
+  relative ("lighter", "darker"), not calibrated types.
+- **Per person, not per image:** on the CelebA val split (19,867 crops, 985 people), a single
+  photo's ITA depends mostly on the photo.
+  - The intraclass correlation of the per-image ITA within people is 0.25.
+  - The median of half of a person's photos correlates with the median of the other half at
+    r = 0.71. That gives an estimated reliability of 0.83 for the median of all of them.
+  - The groups of the two halves agree with Cohen's kappa 0.49.
+- **Three groups, not six:** the darkest classes hold few people. On test, the darkest of the
+  three groups already has only 55 people.
+
+**Patch choice on val** (by the reliability of the per-person median; test unused):
+
+| Patch | Per-image ITA, ICC | Per-person median, split-half r | Groups of the halves, kappa |
+|---|---:|---:|---:|
+| halfway from eye to mouth corner, half-side 0.15 (chosen) | 0.253 | 0.709 | 0.488 |
+| 0.65 of the way, half-side 0.15 | 0.265 | 0.720 | 0.437 |
+| halfway, half-side 0.25 | 0.251 | — | — |
+| 0.65 of the way, shifted outwards, half-side 0.22 | 0.263 | 0.722 | — |
+
+- The split-half numbers use the 924 val people with at least four colour photos.
+- The lower patch is slightly more reliable as a number but agrees worse on the groups.
+- In grids of one photo per person, the lower patch's darkest group mixed in more people with
+  visibly light skin.
+- This comparison was made before the b* > 0 condition was added. The condition takes the ITA
+  away from 132 more val crops.
+
+**Composition** (with the implementation; per image):
+
+| Split, group | People | Images | `Male` = 1 | `Young` = 1 |
+|---|---:|---:|---:|---:|
+| val, ITA above 41° | 589 | 12,959 | 0.30 | 0.80 |
+| val, 10° to 41° | 333 | 6,006 | 0.62 | 0.64 |
+| val, 10° or below | 62 | 899 | 0.85 | 0.69 |
+| test, ITA above 41° | 592 | 12,753 | 0.26 | 0.80 |
+| test, 10° to 41° | 353 | 6,373 | 0.60 | 0.69 |
+| test, 10° or below | 55 | 835 | 0.75 | 0.67 |
+
+- **No ITA:** 206 val and 228 test crops have no ITA (grey, or b* ≤ 0). One val person (3
+  images) has none and is in no group. On test every person has a group.
+- **`Pale_Skin`:** in a first per-image probe on test, the median ITA of `Pale_Skin` = 1 crops
+  was 74.9°, against 43.5° for the others.
+
+**Limitations:**
+- **Confounded with sex:** on test, the darkest group is 75% men and the lightest 26%.
+  - Possible reasons, not tested: men's cheeks in these photos may be redder or darker (tan,
+    beard shadow, no make-up), and there may be more men with dark skin among the celebrities.
+  - So a gap between the groups is partly a gap between `Male` = 1 and 0. That gap is already
+    known: ID similarity is lower for `Male` = 0 for every model, bicubic included.
+  - The gate compares models on the same images, so the confound does not bias it. But the
+    groups must not be read as skin types.
+- **Photo conditions:** lighting, white balance, make-up and tan move the ITA of a photo by tens
+  of degrees. In the grids, the darkest group still holds some tanned people with light skin
+  and photos in warm, dim light.
+- **Small darkest group:** 55 people on test, so its means are uncertain. Its uncertainty is
+  estimated by resampling people.

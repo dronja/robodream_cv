@@ -44,6 +44,7 @@ from facehall.data.manifest import SPLITS, read_manifest
 TEMPLATES: dict[str, Points] = {"celeba": CELEBA_TEMPLATE}
 
 Sample = dict[str, Any]
+FLIP_ORDER = (1, 0, 2, 4, 3)  # eyes and mouth corners swap sides in a horizontally flipped crop
 
 
 class AlignedFaces(Dataset[Sample]):
@@ -56,7 +57,11 @@ class AlignedFaces(Dataset[Sample]):
     - ``degradation``: the drawn degradation parameters as a JSON string (``Degraded.params``);
     - ``index``: position in this dataset (``path(index)`` gives the image file);
     - ``padded``: fraction of HR pixels that lie outside the source image (D16);
-    - ``blurry``: the CelebA ``Blurry`` attribute (D15).
+    - ``blurry``: the CelebA ``Blurry`` attribute (D15);
+    - ``landmarks``: (5, 2) float32, the annotated landmarks in the HR crop's pixel-centre
+      coordinates, moved by the same jitter and flip as the crop. After a flip the points are
+      reordered, so the first eye and mouth corner stay the ones on the image's left
+      (``FLIP_ORDER``); the prior-guided model learns them (Phase 3).
 
     Rows are dropped when the HR crop would be an upscale of the source (``CLAUDE.md`` §7), and
     ``Blurry = 1`` rows are dropped in the splits listed in ``data.exclude_blurry``.
@@ -107,6 +112,7 @@ class AlignedFaces(Dataset[Sample]):
         self._paths = [p for p, k in zip(paths, keep, strict=True) if k]
         self._table = table.filter(pa.array(keep))
         self._matrices = matrices[keep]
+        self._landmarks = np.asarray(landmarks, dtype=np.float64).reshape(-1, 5, 2)[keep]
         self._blurry = blurry[keep]
 
     def __len__(self) -> int:
@@ -128,11 +134,9 @@ class AlignedFaces(Dataset[Sample]):
         Pixel-centre coordinates of the crop, in the manifest's order (eyes, nose, mouth
         corners); the evaluation normalizes its landmark error by the eye distance (D42).
         """
-        points = self._table.column("landmarks").combine_chunks().flatten().to_numpy()
-        landmarks = np.asarray(points, dtype=np.float64).reshape(-1, 5, 2)
         linear, shift = self._matrices[:, :, :2], self._matrices[:, :, 2]
         result: npt.NDArray[np.float64] = (
-            np.einsum("nij,nkj->nki", linear, landmarks) + shift[:, None, :]
+            np.einsum("nij,nkj->nki", linear, self._landmarks) + shift[:, None, :]
         )
         return result
 
@@ -145,10 +149,15 @@ class AlignedFaces(Dataset[Sample]):
             image = np.asarray(file.convert("RGB"))
 
         matrix = self._matrices[index]
+        flipped = False
         if self.augment:
             matrix = compose(self._jitter.sample(rng, size), matrix)
             if rng.random() < self.config.hflip:
                 matrix = compose(hflip_matrix(size), matrix)
+                flipped = True
+        points = self._landmarks[index] @ matrix[:, :2].T + matrix[:, 2]
+        if flipped:
+            points = points[list(FLIP_ORDER)]
 
         hr = warp(
             image,
@@ -172,6 +181,7 @@ class AlignedFaces(Dataset[Sample]):
             "index": index,
             "padded": padded,
             "blurry": bool(self._blurry[index]),
+            "landmarks": torch.from_numpy(points.astype(np.float32)),
         }
 
     def _scene_sample(

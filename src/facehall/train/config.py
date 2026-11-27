@@ -48,6 +48,19 @@ class LossWeights:
     perceptual: float = 0.0  # VGG19 features (``train.perceptual``)
     adversarial: float = 0.0  # relativistic average GAN (``train.discriminator``)
     identity: float = 0.0  # 1 - cosine of facenet embeddings (``train.identity``)
+    coarse: float = 0.0  # prior model: the pixel loss of its coarse SR
+    heatmap: float = 0.0  # prior model: MSE of its landmark heatmaps (``train.prior``)
+    component: float = 0.0  # L1 inside the eye and mouth boxes (``train.prior``)
+
+
+@dataclass
+class PriorLossConfig:
+    """Targets of the prior-guided model's losses (``facehall.losses.landmarks``)."""
+
+    sigma: float = 1.0  # Gaussian of a heatmap target, in heatmap pixels
+    eye_box: float = 0.6  # side of an eye box, in interocular distances
+    mouth_width: float = 1.0  # mouth box, in interocular distances
+    mouth_height: float = 0.5
 
 
 @dataclass
@@ -84,12 +97,14 @@ class DiscriminatorConfig:
 class TrainConfig:
     epochs: int = MISSING
     init: str = ""  # checkpoint (.safetensors) whose weights initialize the model
+    init_part: str = ""  # "": the whole model; "coarse": the coarse stage of a prior model
     batch_size: int = 16
     grad_accum: int = 1  # micro-batches per optimizer step: effective batch = batch_size * this
     loss: str = "mse"  # pixel loss, one of LOSSES; also the validation loss
     losses: LossWeights = field(default_factory=LossWeights)
     perceptual: PerceptualConfig = field(default_factory=PerceptualConfig)
     identity: IdentityConfig = field(default_factory=IdentityConfig)
+    prior: PriorLossConfig = field(default_factory=PriorLossConfig)
     discriminator: DiscriminatorConfig = field(default_factory=DiscriminatorConfig)
     best_metric: str = "val_loss"  # one of BEST_METRICS: what selects the `best` checkpoint
     optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
@@ -165,6 +180,15 @@ def validate(config: ExperimentConfig) -> None:
         require_choice(train.discriminator.optimizer.name, OPTIMIZERS, "optimizer")
         if train.grad_accum != 1:
             raise ValueError("train.grad_accum must be 1 with an adversarial loss")
+    if (weights.coarse > 0 or weights.heatmap > 0) and config.model.name != "prior":
+        raise ValueError("train.losses.coarse and heatmap need the prior model")
+    if train.init_part not in ("", "coarse") or (
+        train.init_part == "coarse" and config.model.name != "prior"
+    ):
+        raise ValueError("train.init_part must be empty, or coarse for the prior model")
+    prior = train.prior
+    if min(prior.sigma, prior.eye_box, prior.mouth_width, prior.mouth_height) <= 0:
+        raise ValueError("train.prior: sigma and the box sizes must be positive")
     require_choice(train.precision, PRECISIONS, "precision")
     minimum = {
         "train.epochs": (train.epochs, 1),

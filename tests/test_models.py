@@ -15,6 +15,7 @@ from facehall.models import (
     CNet,
     FNet,
     ModelConfig,
+    PriorSR,
     SRResNet,
     build_model,
     count_parameters,
@@ -169,3 +170,37 @@ def test_srresnet_bicubic_skip_and_clamp() -> None:
     plain = SRResNet(scale=4, channels=8, residual_blocks=2, bicubic_skip=False)
     plain.load_state_dict(model.state_dict())
     torch.testing.assert_close(plain.train()(lr), torch.zeros_like(bicubic))
+
+
+def test_prior_model_starts_as_its_coarse_stage() -> None:
+    torch.manual_seed(0)
+    coarse = SRResNet(scale=8, channels=8, residual_blocks=2)
+    model = PriorSR(
+        8, channels=8, residual_blocks=2, prior_channels=4, prior_blocks=1, fine_blocks=1
+    )
+    model.coarse.load_state_dict(coarse.state_dict())
+    lr = torch.rand(2, 3, 16, 16)
+    with torch.no_grad():
+        torch.testing.assert_close(model.eval()(lr), coarse.eval()(lr))
+        sr, aux = model.train().forward_train(lr)
+        torch.testing.assert_close(aux["coarse"], coarse.train()(lr))
+    torch.testing.assert_close(sr, aux["coarse"])  # the fine correction starts at zero
+    assert aux["heatmaps"].shape == (2, 5, 32, 32)  # stride 4 of 128 px
+
+
+def test_prior_model_losses_reach_every_stage() -> None:
+    torch.manual_seed(0)
+    model = PriorSR(
+        4, channels=8, residual_blocks=1, prior_channels=4, prior_blocks=1, fine_blocks=1
+    )
+    lr, hr = torch.rand(2, 3, 16, 16), torch.rand(2, 3, 64, 64)
+    sr, aux = model.train().forward_train(lr)
+    target = torch.rand_like(aux["heatmaps"])
+    loss = F.l1_loss(sr, hr) + F.mse_loss(aux["heatmaps"], target)
+    torch.autograd.backward(loss)
+    for stage in (model.coarse, model.prior, model.refine[-1]):
+        assert all(p.grad is not None and p.grad.any() for p in stage.parameters())
+    with pytest.raises(ValueError, match="heatmap_stride"):
+        PriorSR(4, heatmap_stride=3)
+    with pytest.raises(ValueError, match="positive"):
+        PriorSR(4, fine_blocks=0)

@@ -35,6 +35,7 @@ from facehall.train.config import (
     LossWeights,
     OptimizerConfig,
     PerceptualConfig,
+    PriorLossConfig,
     SchedulerConfig,
     experiment_from_dict,
     experiment_to_dict,
@@ -250,6 +251,7 @@ TRAIN_CONFIGS = {
     "srresnet_id_perc_x4": "realistic",
     "srresnet_id_perc_robust_x4": "realistic",
     "srresnet_id_perc_robust_x8": "realistic_x8",
+    "prior_x8": "realistic_x8",
 }
 
 
@@ -305,6 +307,14 @@ def test_repository_train_configs(name: str, degrade: str, monkeypatch: pytest.M
         assert config.train.best_metric == "none"
         assert config.train.init.startswith(f"runs/srresnet_x{scale}-")
         assert (config.train.epochs, config.train.early_stopping) == (2, 0)
+    elif model == "prior":  # prior-guided model (Phase 3), from the x8 reference
+        assert recipe == ("l1", 1e-4, "cosine") and config.train.ema_decay == 0.999
+        assert config.train.init.startswith("runs/srresnet_id_robust_x8-")
+        assert config.train.init_part == "coarse"
+        weights = config.train.losses
+        assert (weights.pixel, weights.identity) == (1.0, 0.1)
+        assert min(weights.coarse, weights.heatmap, weights.component) > 0
+        assert config.train.best_metric == "none"
     elif model == "srresnet":
         assert recipe == ("l1", 2e-4, "cosine")
         assert (config.train.epochs, config.train.early_stopping) == (30, 0)
@@ -456,6 +466,9 @@ def test_adversarial_training_run(
         "perceptual": 1.0,
         "adversarial": 5e-3,
         "identity": 0.0,
+        "coarse": 0.0,
+        "heatmap": 0.0,
+        "component": 0.0,
     }
     assert info["discriminator"]["name"] == "vgg" and info["discriminator"]["parameters"] > 0
     assert info["perceptual"]["layer"] == "conv5_4" and len(info["perceptual"]["sha256"]) == 64
@@ -665,6 +678,35 @@ def test_init_from_a_checkpoint(root: Path, tmp_path: Path) -> None:
         train(other)
 
 
+def test_prior_model_run_from_a_coarse_checkpoint(root: Path, tmp_path: Path) -> None:
+    srresnet = ModelConfig(name="srresnet", channels=4, residual_blocks=1)
+    source = replace(experiment(root, tmp_path / "source", epochs=1), model=srresnet)
+    init = train(source) / "last.safetensors"
+    prior = ModelConfig(
+        name="prior", channels=4, residual_blocks=1, prior_channels=4, prior_blocks=1, fine_blocks=1
+    )
+    weights = LossWeights(pixel=1.0, coarse=1.0, heatmap=1.0, component=1.0)
+    config = replace(
+        experiment(
+            root, tmp_path / "prior", epochs=1, init=str(init), init_part="coarse", losses=weights
+        ),
+        model=prior,
+    )
+    config.train.optimizer.lr = 0.0  # the weights stay at their initial values
+    run = train(config)
+    info = json.loads((run / "run.json").read_text())
+    assert info["init"]["part"] == "coarse"
+    assert info["prior"] == vars(PriorLossConfig())
+    terms = records(run, "epoch")[-1]["train_terms"]
+    assert {"pixel", "coarse", "heatmap", "component"} <= set(terms)
+    started = load_file(run / "last.safetensors")
+    expected = load_file(init)
+    assert all(torch.equal(expected[k], started[f"coarse.{k}"]) for k in expected)
+    whole = replace(config, train=replace(config.train, init_part=""))
+    with pytest.raises(ValueError, match="another model"):
+        train(whole)
+
+
 def test_objective_and_discriminator_step() -> None:
     torch.manual_seed(0)
     discriminator = nn.Sequential(nn.Flatten(), nn.Linear(3 * 4 * 4, 1), nn.Flatten(0))
@@ -736,6 +778,9 @@ def test_invalid_loss_settings_are_rejected(root: Path, tmp_path: Path) -> None:
             "unknown discriminator",
         ),
         (with_train(best_metric="lpips"), "unknown best metric"),
+        (with_train(losses=LossWeights(heatmap=1.0)), "need the prior model"),
+        (with_train(init_part="coarse"), "init_part"),
+        (with_train(prior=PriorLossConfig(sigma=0.0)), "sigma"),
         (with_train(losses=LossWeights(identity=1.0)), "identity.weights is required"),
         (
             with_train(

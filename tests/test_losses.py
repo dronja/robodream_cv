@@ -3,6 +3,7 @@ discriminator."""
 
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -24,6 +25,12 @@ from facehall.losses import (
     vgg19_features,
 )
 from facehall.losses.facenet import INPUT_SIZE
+from facehall.losses.landmarks import (
+    component_boxes,
+    component_loss,
+    heatmap_loss,
+    heatmap_targets,
+)
 from facehall.models import count_parameters
 from facehall.models.discriminators import VGGDiscriminator
 
@@ -269,3 +276,32 @@ def test_identity_blur() -> None:
     board = (torch.arange(32)[:, None] + torch.arange(32)[None, :]) % 2
     images = (0.5 + 0.2 * (board * 2 - 1)).float().expand(1, 3, 32, 32)
     assert blurred.faces(images, theta).std() < 0.1 * plain.faces(images, theta).std()
+
+
+def test_heatmap_targets_peak_at_the_landmarks() -> None:
+    points = torch.tensor([[[9.5, 17.5], [21.5, 17.5], [15.5, 21.5], [11.5, 25.5], [19.5, 25.5]]])
+    maps = heatmap_targets(points, 32, 4, 1.0)
+    assert maps.shape == (1, 5, 8, 8)
+    # HR pixel-centre 9.5 lies at heatmap coordinate (9.5 + 0.5) / 4 - 0.5 = 2.0
+    assert maps[0, 0, 4, 2] == pytest.approx(1.0) and maps[0, 0].argmax() == 4 * 8 + 2
+    assert maps[0, 0, 4, 3] == pytest.approx(math.exp(-0.5))
+    assert heatmap_loss(maps, points, 32, 1.0) == 0.0
+
+
+def test_component_loss_sees_only_eyes_and_mouth() -> None:
+    size = 64
+    points = torch.tensor([[[24.0, 30.0], [40.0, 30.0], [32.0, 39.0], [25.0, 47.0], [39.0, 47.0]]])
+    eyes, mouth = component_boxes(points, 0.6, 1.0, 0.5)
+    torch.testing.assert_close(eyes[0], torch.tensor([0.0, 19.7, 25.7, 29.3, 35.3]))
+    torch.testing.assert_close(mouth[0], torch.tensor([0.0, 24.5, 43.5, 40.5, 51.5]))
+    hr = torch.rand(1, 3, size, size)
+    kwargs: dict[str, Any] = {"eye": 0.6, "mouth_width": 1.0, "mouth_height": 0.5}
+    assert component_loss(hr, hr, points, **kwargs) == 0.0
+    corner = hr.clone()
+    corner[..., :10, :10] = 0.0  # outside every box
+    assert component_loss(corner, hr, points, **kwargs) == 0.0
+    changed = hr.clone()
+    changed[..., 28:33, 22:27] = 1.0 - changed[..., 28:33, 22:27]
+    loss = component_loss(changed.requires_grad_(True), hr, points, **kwargs)
+    assert loss > 0.0
+    torch.autograd.backward(loss)

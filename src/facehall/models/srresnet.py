@@ -73,7 +73,8 @@ class SRResNet(nn.Module):
         )
         self.tail = nn.Conv2d(channels, 3, 3, padding=1)
 
-    def forward(self, lr: torch.Tensor) -> torch.Tensor:
+    def predict(self, lr: torch.Tensor) -> torch.Tensor:
+        """The SR estimate without the eval-mode clamp (the coarse stage of ``PriorSR``)."""
         features = self.head(lr)
         features = features + self.body(features)
         sr: torch.Tensor = self.tail(self.upsample(features))
@@ -81,4 +82,8 @@ class SRResNet(nn.Module):
             sr = sr + F.interpolate(
                 lr, scale_factor=self.scale, mode="bicubic", align_corners=False
             )
+        return sr
+
+    def forward(self, lr: torch.Tensor) -> torch.Tensor:
+        sr = self.predict(lr)
         return sr if self.training else sr.clamp(0.0, 1.0)

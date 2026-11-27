@@ -1,0 +1,50 @@
+# Prior-guided model at x8 (Phase 3): coarse SR -> five landmark heatmaps -> fine SR
+# (configs/model/prior.yaml). The coarse stage starts from the x8 reference (D25), and the fine
+# stage starts as a pass-through, so training starts at the reference's output. The losses are
+# the reference's (L1, robust identity 0.1) plus L1 on the coarse SR, the heatmap MSE and the
+# L1 inside the eye and mouth boxes. Same data and degradations as the reference (D22).
+include:
+  data: ../data/celeba_128.yaml
+  degrade: ../degrade/realistic_x8.yaml
+  model: ../model/prior.yaml
+name: prior_x8
+scale: 8
+seed: 0
+train:
+  epochs: 2
+  init: runs/srresnet_id_robust_x8-20261125-174436/best.safetensors   # the x8 reference (D25)
+  init_part: coarse
+  batch_size: 16
+  loss: l1
+  losses:
+    pixel: 1.0
+    identity: 0.1
+    coarse: 1.0
+    heatmap: 1.0
+    component: 1.0
+  prior:
+    sigma: 1.0          # heatmap px (4 HR px at stride 4)
+    eye_box: 0.6        # x the eye distance (about 19 px at 128)
+    mouth_width: 1.0
+    mouth_height: 0.5
+  identity:
+    weights: ${oc.env:FACEHALL_WEIGHTS,/mnt/storage/AI/Face/weights}/facenet_vggface2/20180402-114759-vggface2.pt
+    crop_side: 0.875
+    crop_center_y: 0.55
+    jitter:
+      shift: 0.05
+      rotation: 5.0
+      scale: 0.1
+    blur: 1.0
+  best_metric: none
+  optimizer:
+    name: adam
+    lr: 1.0e-4
+    beta1: 0.9
+    beta2: 0.999
+    eps: 1.0e-8
+  scheduler:
+    name: cosine
+    min_lr: 1.0e-6
+  ema_decay: 0.999
+  precision: bf16

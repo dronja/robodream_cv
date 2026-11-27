@@ -511,6 +511,7 @@ The authoritative log, with reasons, is [`DECISIONS.md`](DECISIONS.md).
 | — | ONNX Runtime telemetry off: `ORT_DISABLE_TELEMETRY=1` set by facehall on import and by the images (`DECISIONS.md`, PR 5.4) |
 | — | Docker images: `python:3.12.14-slim`, dependency groups from `uv.lock`, no weights inside, non-root, port on the host's 127.0.0.1 (`DECISIONS.md`, PR 5.4) |
 | D41 | Web interface `facehall ui`: Material Design 3 by hand (no framework, no CDN), English and Ukrainian, local paths instead of uploads, 127.0.0.1 with a session key; the models of `facehall enhance` |
+| D42 | Landmark error (NME) in every synthetic evaluation: five YuNet points on SR against YuNet on HR, over the annotated eye distance; images without a face counted, not scored |
 
 ## 8. Licenses — status
 
@@ -1908,7 +1909,8 @@ hundred images, 1–2 epochs, under 5 min) comes before every full run. Full tra
 - [ ] Prior-guided model (FSRNet-like: coarse SR → prior → fine SR). Landmark heatmaps come from
       the CelebA 5 points; parsing maps would need CelebAMask-HQ (non-commercial, separate
       decision); facial component loss
-- [ ] NME metric (landmark model; license verified)
+- [x] **PR 3.11** NME metric: five YuNet points (D31, MIT) on SR against HR, over the eye
+      distance (D42); every model re-evaluated on the synthetic protocols (§9)
 - [x] Quality-gate thresholds (D23) and the subgroup check for `Male` and `Young`
 - [ ] Skin-tone subgroup (D10)
 

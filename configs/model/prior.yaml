@@ -1,0 +1,11 @@
+# Prior-guided model (Phase 3): coarse SR -> five landmark heatmaps -> fine SR, after FSRNet
+# (arXiv:1711.10703). The coarse stage is an SRResNet-v2 of configs/model/srresnet.yaml, so it can
+# start from a trained one (train.init_part: coarse). facehall.models.prior.
+name: prior
+channels: 64
+residual_blocks: 16
+res_scale: 0.1
+prior_channels: 64
+prior_blocks: 4
+fine_blocks: 8
+heatmap_stride: 4

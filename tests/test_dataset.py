@@ -116,6 +116,22 @@ def test_hflip_mirrors_the_crop(data: DataConfig) -> None:
     torch.testing.assert_close(flipped, plain.flip(-1), rtol=0, atol=2 / 255)
 
 
+def test_landmarks_follow_the_crop(data: DataConfig) -> None:
+    plain = AlignedFaces(data, DegradeConfig(), "train", 4, augment=False)
+    expected = plain.crop_landmarks()[0]
+    torch.testing.assert_close(plain[0]["landmarks"], torch.from_numpy(expected).float())
+    flip_only = replace(data, hflip=1.0, jitter=JitterConfig())
+    flipped = AlignedFaces(flip_only, DegradeConfig(), "train", 4)[0]["landmarks"].double()
+    size = data.hr_size
+    mirrored = torch.from_numpy(expected).clone()
+    mirrored[:, 0] = size - 1 - mirrored[:, 0]
+    torch.testing.assert_close(flipped, mirrored[[1, 0, 2, 4, 3]], atol=1e-4, rtol=0)
+    assert flipped[0, 0] < flipped[1, 0] and flipped[3, 0] < flipped[4, 0]  # left first again
+    jittered = AlignedFaces(data, DegradeConfig(), "train", 4)
+    sample = jittered[0]
+    assert sample["landmarks"].shape == (5, 2) and sample["landmarks"].dtype == torch.float32
+
+
 def test_padded_fraction(data: DataConfig) -> None:
     val = AlignedFaces(data, DegradeConfig(), "val", 4)
     assert val[0]["padded"] == 0.0

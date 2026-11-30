@@ -122,6 +122,9 @@ Both models start from an L1 model of the same architecture (PR 3.1), then are f
   better LPIPS and ID similarity than the previous reference, PSNR-Y at most 0.3 dB lower, and
   no subgroup losing more than 0.01 ID; a real-photo KID limit (D26); from PR 3.8 on, a spectral
   limit (D28).
+- **Not used:** a landmark prior. A prior-guided ×8 model (coarse SR, landmark heatmaps, fine
+  SR; D44) did not beat the reference on the gate, and a control without the prior gained as
+  much.
 - **Not used:** an adversarial loss. The ESRGAN recipe (PR 3.2) halved the ID similarity and
   invented features, and was rejected.
 - **×8 and the perceptual term:** at ×8, every perceptual weight tried lowered ID similarity

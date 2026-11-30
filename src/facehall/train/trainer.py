@@ -60,7 +60,7 @@ from facehall.losses.identity import IdentityLoss
 from facehall.losses.perceptual import GENERATOR_STREAM as PERCEPTUAL_STREAM
 from facehall.losses.perceptual import PerceptualLoss, vgg19_features
 from facehall.losses.views import RandomView
-from facehall.models import build_model, count_parameters
+from facehall.models import PriorSR, build_model, coarse_config, count_parameters
 from facehall.models.discriminators import VGGDiscriminator
 from facehall.provenance import file_sha256, git_commit, package_versions
 from facehall.train.checkpoint import read_metadata, save_checkpoint
@@ -189,9 +189,19 @@ def train_epoch(
     for batch in batches:
         lr = batch["lr"].to(device, non_blocking=True)
         hr = batch["hr"].to(device, non_blocking=True)
+        aux: dict[str, torch.Tensor] = {}
         with autocast(device, precision):
-            sr = model(lr)
-        loss = loss_fn(sr.float(), hr)
+            if isinstance(model, PriorSR):
+                sr, aux = model.forward_train(lr)
+            else:
+                sr = model(lr)
+        if isinstance(loss_fn, Objective):
+            points = (
+                batch["landmarks"].to(device, non_blocking=True) if "landmarks" in batch else None
+            )
+            loss = loss_fn(sr.float(), hr, aux=aux or None, landmarks=points)
+        else:
+            loss = loss_fn(sr.float(), hr)
         torch.autograd.backward(loss / grad_accum)
         total += loss.detach()
         window += loss.detach()
@@ -315,7 +325,8 @@ def _run(
     if settings.init:
         init = init_info(Path(settings.init), config)
         if state is None:
-            model.load_state_dict(load_file(settings.init))
+            target = model.coarse if isinstance(model, PriorSR) and settings.init_part else model
+            target.load_state_dict(load_file(settings.init))
     model = model.to(device)
     parameters = [p for p in model.parameters() if p.requires_grad]
     if not parameters:
@@ -622,7 +633,10 @@ def make_objective(
         g_lr=settings.optimizer.lr,
         device=device,
         precision=settings.precision,
+        prior=settings.prior,
     )
+    if max(weights.heatmap, weights.component) > 0:
+        extras["prior"] = vars(settings.prior)
     return objective, extras
 
 
@@ -630,14 +644,17 @@ def init_info(path: Path, config: ExperimentConfig) -> dict[str, Any]:
     """Check that checkpoint ``path`` holds the model of ``config``; returns its provenance."""
     info = read_metadata(path)
     source = experiment_from_dict(info["config"])
+    part = config.train.init_part
+    expected = coarse_config(config.model) if part == "coarse" else config.model
     if (source.model, source.scale, source.data.hr_size) != (
-        config.model,
+        expected,
         config.scale,
         config.data.hr_size,
     ):
         raise ValueError(f"{path} holds another model, scale or HR size than the config")
     return {
         "path": str(path),
+        "part": part or "model",
         "sha256": info["sha256"],
         "run": info.get("run"),
         "epoch": info.get("epoch"),

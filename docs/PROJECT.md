@@ -101,10 +101,15 @@ As of 2026-11-30:
     and an NME check in the gate. Result: every trained model moves the landmarks less than a
     bicubic upscale. The models with patterns or invented detail (PR 3.3, ESRGAN) move them
     more than their L1 starts. No earlier gate verdict changes (§9).
-  - PR 3.12 (apparent skin-tone subgroups, D43; in review; branch `feat/skin-tone`): three
-    groups from the ITA of the HR cheeks, and the groups in the gate's subgroup check. Result:
-    against a bicubic upscale, both references lose 0.01–0.02 more ID on the darkest group than
-    on the lightest. The gap rests on few people (§9).
+  - Merged: PR 3.12 (apparent skin-tone subgroups, D43; PR #47, `1dcd694`): three groups from
+    the ITA of the HR cheeks, and the groups in the gate's subgroup check. Result: against a
+    bicubic upscale, both references lose 0.01–0.02 more ID on the darkest group than on the
+    lightest. The gap rests on few people (§9).
+  - PR 3.13 (prior-guided model at ×8, D44; in review; branch `feat/prior`): coarse SR,
+    landmark heatmaps, fine SR, with a component loss. Result: it fails the gate on test (ID on
+    light equal to the reference's), and the ×8 reference stays. The fine stage barely learns to
+    use the prior in 2 epochs from the reference start; a control without the prior gains as
+    much (§9).
 - **Phase 4 (inference pipeline): done** on 2026-11-27 (D30).
   - Merged: PR 4.1 (face detection with five landmarks: YuNet, D31; PR #28, `558fdd1`).
     Result: an upscale by the model scale finds 95–99% of faces of the model input size, but
@@ -170,9 +175,10 @@ As of 2026-11-30:
   English and Ukrainian. It chooses photos, videos and folders on this computer, runs the
   enhancement in a queue, compares each result with its original and writes the outputs to a
   folder per run (§9).
-- **All phases of the plan are done.** What remains is optional: the prior-guided model (the
-  last Phase 3 item; NME and skin tone are PR 3.11 and 3.12), H.264/H.265 degradations
-  (Phase 2), and the detection speed-ups proposed in §11.
+- **All phases of the plan are done,** and so is every Phase 3 item (the prior-guided model
+  without a gain, PR 3.13). What remains is optional: a longer or from-scratch prior-guided
+  model (needs confirmation: over 30 min), H.264/H.265 degradations (Phase 2), and the
+  detection speed-ups proposed in §11.
 - **Scope:** the product is used locally only, with no production deployment (D13).
 - Legacy weights are still tracked in `legacy/`; uploading them to GitHub Releases needs a separate
   confirmation (D7).
@@ -189,11 +195,12 @@ robodream_cv/
 ├── configs/                   # data/celeba_128.yaml, degrade/{bicubic,realistic,realistic_x8}.yaml,
 │                              # degrade/levels/{light,medium,heavy}.yaml,
 │                              # degrade/search/realistic.yaml (PR 2.6 search space),
-│                              # model/{bicubic,fnet,cnet,srresnet}.yaml,
+│                              # model/{bicubic,fnet,cnet,srresnet,prior}.yaml,
 │                              # train/{fnet,cnet,srresnet,srresnet_gan,srresnet_id,srresnet_id_robust}_x{4,8}.yaml,
 │                              # train/srresnet_id_perc_x4.yaml,
 │                              # train/srresnet_id_perc_robust_x{4,8}.yaml,
 │                              # train/srresnet_scene{,_jitter}_x{4,8}.yaml (PR 4.3),
+│                              # train/prior_x8.yaml (prior-guided model, PR 3.13),
 │                              # train/fnet_x{4,8}_realistic.yaml, train/fnet_x8_tuned.yaml,
 │                              # gate.yaml (quality gate, D23),
 │                              # eval/celeba128_[{light,medium,heavy}_]x{4,8}.yaml,
@@ -218,10 +225,12 @@ robodream_cv/
 │   │                          # wider.py (real-world set), realworld.py (RealFaces)
 │   ├── config.py              # load_config: dataclass schema + YAML (include, overrides)
 │   ├── models/                # bicubic.py, fnet.py, cnet.py, layers.py (Keras defaults),
-│   │                          # srresnet.py (SRResNet-v2, Phase 3), discriminators.py (PR 3.2)
+│   │                          # srresnet.py (SRResNet-v2, Phase 3), discriminators.py (PR 3.2),
+│   │                          # prior.py (coarse SR → landmark heatmaps → fine SR, PR 3.13)
 │   ├── losses/                # perceptual.py (VGG19), adversarial.py (relativistic GAN), PR 3.2;
 │   │                          # facenet.py (Inception-ResNet-v1 port), identity.py, PR 3.3–3.4;
-│   │                          # views.py (random views against pixel patterns), PR 3.4, 3.8
+│   │                          # views.py (random views against pixel patterns), PR 3.4, 3.8;
+│   │                          # landmarks.py (heatmaps, eye and mouth boxes), PR 3.13
 │   ├── train/                 # config.py (ExperimentConfig), trainer.py, checkpoint.py, ema.py,
 │   │                          # objective.py (generator loss terms, discriminator step)
 │   ├── eval/                  # metrics.py, config.py (EvalConfig), runner.py, report.py, cli.py,
@@ -525,6 +534,7 @@ The authoritative log, with reasons, is [`DECISIONS.md`](DECISIONS.md).
 | D41 | Web interface `facehall ui`: Material Design 3 by hand (no framework, no CDN), English and Ukrainian, local paths instead of uploads, 127.0.0.1 with a session key; the models of `facehall enhance` |
 | D42 | Landmark error (NME) in every synthetic evaluation: five YuNet points on SR against YuNet on HR, over the annotated eye distance; images without a face counted, not scored |
 | D43 | Apparent skin-tone subgroups (amends D10): the ITA of the HR cheeks, a median per person, three groups (above 41°, 10–41°, 10° or below); in the gate's subgroup ID check |
+| D44 | Prior-guided model at ×8 (coarse SR → five landmark heatmaps → fine SR, from the ×8 reference) with a component loss; selected on val by the gate rules; fails the gate on test, the ×8 reference stays |
 
 ## 8. Licenses — status
 
@@ -596,7 +606,8 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
     - padding is reflect (D16);
     - LR is the degradation of the HR crop;
     - output: `hr` (3×128×128) and `lr` (3×32×32 or 3×16×16), both float32 in [0, 1] on 8-bit
-      levels, plus `index`, `padded` and `blurry`.
+      levels, plus `index`, `padded` and `blurry`; from PR 3.13 also `landmarks`, the five
+      points moved by the same warp and flip (5×2, HR pixel centres).
   - Degradation v0: torch bicubic with antialias, then 8-bit quantization. It matches PIL
     `BICUBIC` within 1 level; without antialias the difference reaches 142 levels. Each run
     records the exact function (`describe()`).
@@ -1416,7 +1427,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **Gate:** on light and medium, NME at most the reference's plus 0.002 and at most 0.1% of the
     images more without a face (`nme_rise`, `nme_missing`). Replayed on every earlier pair: no
     verdict changes; NME adds a failure only where a model already failed.
-- **Apparent skin-tone subgroups (PR 3.12, in review).** Decision, design choices, composition,
+- **Apparent skin-tone subgroups (PR 3.12, done).** Decision, design choices, composition,
   the full tables and the gate threshold in `DECISIONS.md` (D43, amends D10).
   - **Measure** (`facehall.eval.skintone`):
     - the ITA, `atan2(L* − 50, b*)`, of the median CIELAB colour of two cheek patches of each HR
@@ -1453,6 +1464,45 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **Gate:** the three groups join the subgroup ID check (−0.01 against the reference, D23).
     Replayed on every earlier pair: no verdict changes. The gate does not compare groups with
     each other, so the gap is reported in the model card, not gated.
+- **Prior-guided model at ×8 (PR 3.13, in review).** Design, selection rule, the full tables and
+  reasons in `DECISIONS.md` (D44).
+  - **Model** (`facehall.models.prior.PriorSR`, `model: prior`), after FSRNet:
+    - coarse: SRResNet-v2, started from the ×8 reference (`train.init_part: coarse`);
+    - prior: five landmark heatmaps at 32 × 32 from the coarse SR;
+    - fine: the coarse SR and the heatmaps → a correction of the coarse SR, which starts at zero;
+    - 2,783,243 parameters (the reference: 1,665,283).
+  - **Losses** (`facehall.losses.landmarks`): the reference's (L1, robust identity 0.1), plus L1
+    of the coarse SR, MSE of the heatmaps, and an optional L1 inside the eye and mouth boxes
+    (component loss). The training samples carry their landmarks (`AlignedFaces`).
+  - **Speed:** about 640 img/s (batch 16, bf16), about 4 min per epoch; a 2-epoch run takes
+    about 9 min alone.
+  - **Selection on val** (rule set before the runs, D44): component weight 0, 1 or 3.
+    - Only 0 qualifies, by tiny margins: ID +0.0005 / +0.0008 on light / medium.
+    - 1 and 3 improve LPIPS and NME but lower ID, like the perceptual term at ×8 (PR 3.9);
+      3 also brings a periodic pattern (spectral peak 1.1–1.5).
+  - **A control** (added after the first result): the reference recipe continued for 2 epochs
+    without the prior. It gains more ID (+0.0014 / +0.0015) and LPIPS than the prior model, but
+    fails the KID check.
+  - **What the prior does:** the fine stage's correction is 0.12 of an 8-bit level on average,
+    so the changes come from training the coarse stage further.
+  - **Test** (`prior_x8-20261130-104514`, from commit `eb8a684`): PSNR-Y / LPIPS / ID sim / NME.
+
+    | Protocol | ×8 reference | prior-guided |
+    |---|---|---|
+    | bicubic | 25.37 / 0.2617 / 0.3120 / 0.0681 | 25.40 / 0.2597 / 0.3110 / 0.0674 |
+    | light | 24.39 / 0.2938 / 0.1968 / 0.0755 | 24.42 / 0.2925 / 0.1968 / 0.0742 |
+    | medium | 23.05 / 0.3327 / 0.1191 / 0.0837 | 23.08 / 0.3312 / 0.1200 / 0.0828 |
+    | heavy | 21.48 / 0.3809 / 0.0733 / 0.1008 | 21.50 / 0.3805 / 0.0739 / 0.1004 |
+    | WIDER real: FID / KID ×10³ | 105.0 / 98.4 | 101.9 / 95.6 |
+
+  - **Gate:** fails one of 27 checks: ID on light, 0.19676 against 0.19677. The ×8 reference
+    stays (D25).
+  - **Observations:**
+    - the differences from the reference are within the run-to-run spread: a second run of the
+      selected variant moved val light ID by 0.0005;
+    - the spectral peak rises from 0.12 to about 0.5, below the limit, without a visible cause;
+    - a longer schedule, a separate learning rate for the fine stage or training from scratch
+      (as FSRNet does) are untested; each would take longer than 30 min.
 
 ### Phase 4
 
@@ -1990,9 +2040,9 @@ hundred images, 1–2 epochs, under 5 min) comes before every full run. Full tra
       meets the val rule: each lowers ID similarity below the reference's (§9)
 - [x] **PR 3.10** ×8: identity weight raised (0.3, 1.0) to compensate. No weight meets the val
       rule: ID stays below the reference's, and at 1.0 KID fails too (§9)
-- [ ] Prior-guided model (FSRNet-like: coarse SR → prior → fine SR). Landmark heatmaps come from
-      the CelebA 5 points; parsing maps would need CelebAMask-HQ (non-commercial, separate
-      decision); facial component loss
+- [x] **PR 3.13** Prior-guided model at ×8 (FSRNet-like: coarse SR → five landmark heatmaps →
+      fine SR) with an eye and mouth component loss (D44). Fails the gate on test; the ×8
+      reference stays. Parsing maps would need CelebAMask-HQ (non-commercial, not used) (§9)
 - [x] **PR 3.11** NME metric: five YuNet points (D31, MIT) on SR against HR, over the eye
       distance (D42); every model re-evaluated on the synthetic protocols (§9)
 - [x] Quality-gate thresholds (D23) and the subgroup check for `Male` and `Young`
@@ -2243,6 +2293,7 @@ uv run facehall train --config configs/train/srresnet_id_x4.yaml    # identity l
 uv run facehall train --config configs/train/srresnet_id_robust_x8.yaml   # robust identity (PR 3.4), ~7 min
 uv run facehall train --config configs/train/srresnet_id_perc_x4.yaml     # + perceptual (PR 3.6), ~9 min
 uv run facehall train --config configs/train/srresnet_id_perc_robust_x4.yaml   # robust (PR 3.8), ~9 min
+uv run facehall train --config configs/train/prior_x8.yaml   # prior-guided model (PR 3.13), ~9 min
 uv run facehall train --resume runs/<id>                            # continue an interrupted run
 uv run python scripts/quality_gate.py --scale 4 --candidate <label> # quality gate (D23, D26, D28);
                                                # needs the light, medium and wider_real evals

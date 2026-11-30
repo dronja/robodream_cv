@@ -2717,3 +2717,139 @@ groups weighted to the same sex mix (the test split's 38.7% `Male` = 1):
     +0.031 / +0.032 / +0.038.
 - **What the gate does not do:** it compares a candidate with the reference in each group, not
   the groups with each other. The gap above is reported in the model card, not gated.
+
+### D44 — The prior-guided model at ×8: design and selection rule
+**Decision** (the user chose landmark heatmaps of the five CelebA points with a facial component
+loss, ×8 first, 2026-11-27; the details are defaults taken without a separate question):
+- **Model** `prior` (`facehall.models.prior.PriorSR`, `configs/model/prior.yaml`), after FSRNet
+  (arXiv:1711.10703):
+  - **coarse:** an SRResNet-v2 of the reference layout, started from the ×8 reference (D25) by
+    `train.init_part: coarse`;
+  - **prior:** five landmark heatmaps at stride 4 (32 × 32), from a small encoder of the coarse
+    SR (two stride-2 convolutions, 4 residual blocks of 64 channels);
+  - **fine:** an encoder of the coarse SR at 64 × 64, joined with the heatmaps, 8 residual
+    blocks and a ×2 upsampling to a correction of the coarse SR. The correction's last layer
+    starts at zero, so training starts exactly at the reference's output;
+  - 2,783,243 parameters at ×8, against 1,665,283 for the reference.
+- **Losses:** the reference's (L1 1.0, robust identity 0.1), plus:
+  - L1 of the coarse SR (weight 1.0);
+  - MSE of the heatmaps against Gaussians at the annotated landmarks (sigma 1 heatmap pixel);
+  - L1 inside boxes around the eyes (side 0.6 of the eye distance) and the mouth (1.0 × 0.5),
+    each resampled to a fixed size.
+- **Data:** each training sample now carries its landmarks, moved by the same jitter and flip as
+  the crop (`AlignedFaces`, `landmarks`).
+- **Training:** the reference recipe otherwise: Adam 1e-4 with cosine decay, EMA 0.999, batch
+  16, 2 epochs, bf16; `best` is the last epoch.
+
+**Selection on val** (rule set before the runs):
+- **Variants:** heatmap weight 1.0 with component weight 0, 1 and 3.
+- **The reference:** the ×8 reference, evaluated on the same val protocols.
+- **A variant qualifies** if it passes, against the reference:
+  - the D23 checks on val light and medium (lower LPIPS, higher ID similarity, PSNR-Y at most
+    0.3 dB lower, subgroup ID at most 0.01 lower);
+  - the D26 KID check on WIDER `val`;
+  - the D28 spectral limit;
+  - the D42 landmark checks (NME at most the reference's plus 0.002, at most 0.1% of the images
+    more without a face);
+  - the subgroup ID check on the three skin-tone groups too (D43).
+
+  That is `configs/gate.yaml` with `split: val`, run by `scripts/quality_gate.py`.
+- **Among the qualifying,** the one with the highest mean ID similarity on light and medium is
+  run again from a clean commit and evaluated on test.
+- **Amended before the runs** (2026-11-30): the first version of this rule reported NME and the
+  skin-tone groups without gating them, because their thresholds were not decided yet. They
+  were decided in PR 3.11 and 3.12, before any prior-model run beyond the smoke run.
+
+**Why:**
+- **Prior:** the ×8 identity gains have stalled. Every perceptual weight lowered ID (PR 3.9,
+  3.10), and the pipeline loses most of its ID to the alignment at LR resolution (PR 4.2).
+  Explicit facial structure is the remaining lever named in `CLAUDE.md` §9.
+- **Five-point heatmaps:** the annotation CelebA has. Parsing maps would need CelebAMask-HQ
+  (non-commercial, a separate decision).
+- **Starting at the reference's output** makes the comparison about what the prior adds, and
+  keeps a run within the 2 epochs of the reference recipe.
+- **Component loss as L1:** the adversarial term failed at these sizes (PR 3.2), and GFPGAN's
+  component discriminators would bring it back. L1 inside the boxes only gives the eyes and the
+  mouth more weight.
+
+**Measured before the runs** (RTX 6000 Ada, batch 16, bf16):
+- **Model step alone:** 969 img/s for the prior model against 1,271 for the reference layout.
+- **A 512-sample smoke run on real data** works: every loss term is logged, and the heatmap
+  loss falls (0.0059 → 0.0034 in two epochs).
+- **Untrained fine stage:** in the CPU test with tiny models and a learning rate of 0, the
+  prior model's val loss equals its start model's to every digit. This checks the zero start.
+
+**Val selection** (2026-11-30, commit `dda1f80`, in a separate worktree):
+- **Runs:** `prior_x8_sweep_c{0,1,3}`, 2 epochs each, one after another.
+- **Speed:** 634–644 img/s alone (batch 16, bf16), about 4 min per epoch. The first run shared the
+  CPU with 16 evaluations and ran at about 205 img/s.
+- **Checks:** `scripts/quality_gate.py` with `configs/gate.yaml` at `split: val`, against the ×8
+  reference evaluated on val again (its earlier val metrics reproduced exactly).
+
+PSNR-Y / LPIPS / ID similarity / NME, spectral peak, and the WIDER `val` KID ×10³ (limit 92.9):
+
+| Model | light | medium | Peak light / medium | KID | Gate |
+|---|---|---|---|---|---|
+| reference | 24.33 / 0.2996 / 0.2018 / 0.0773 | 23.00 / 0.3387 / 0.1232 / 0.0841 | 0.12 / 0.11 | 89.1 | — |
+| component 0 | 24.36 / 0.2991 / 0.2023 / 0.0762 | 23.03 / 0.3378 / 0.1240 / 0.0835 | 0.22 / 0.22 | 88.0 | pass |
+| component 1 | 24.39 / 0.2918 / 0.1985 / 0.0742 | 23.05 / 0.3319 / 0.1226 / 0.0818 | 0.45 / 0.51 | 87.3 | fail: ID |
+| component 3 | 24.40 / 0.2898 / 0.1947 / 0.0744 | 23.05 / 0.3303 / 0.1203 / 0.0824 | 1.14 / 1.48 | 87.0 | fail: ID, subgroups, spectrum |
+| control: reference recipe, 2 more epochs | 24.31 / 0.2949 / 0.2032 / 0.0771 | 22.99 / 0.3329 / 0.1247 / 0.0846 | 0.13 / 0.12 | 93.8 | fail: KID |
+
+- **By the rule,** component 0 is the only qualifying variant and is run again (below).
+- **Its margins are tiny:** ID +0.0005 on light and +0.0008 on medium, LPIPS −0.0005 and
+  −0.0009. That is within the run-to-run difference of the reference recipe (≤ 0.0015 ID,
+  PR 3.9).
+- **The component loss** acts like the perceptual term at ×8 (PR 3.9, 3.10):
+  - it improves LPIPS, PSNR-Y and NME;
+  - it lowers ID similarity;
+  - at weight 3 it brings a periodic pattern (spectral peak above 1).
+
+**What the prior adds** (checked after the first variant's result; not part of the rule):
+- **The fine stage barely changes the output.**
+  - On 100 val light crops after training, its correction is 0.12 of an 8-bit level on average
+    (6.5 at most), while the coarse stage moved 1.1 levels away from the reference.
+  - The L1 of the fine output equals that of the coarse output to four digits in every run,
+    with or without the component loss.
+  - So the changes come from training the coarse network further, through the fine output.
+- **The control:** the reference recipe continued from the reference for the same 2 epochs,
+  without the prior (`srresnet_id_robust_x8_continued`).
+  - It gains more ID (+0.0014, +0.0015) and LPIPS (−0.0047, −0.0058) than component 0;
+  - but it fails the KID check (93.8 against the limit 92.9).
+- **Against the control,** component 0 has the lower ID and the higher LPIPS on both levels.
+  Its PSNR-Y, NME and KID are better.
+- **Conclusion:** at this recipe (a reference start, 2 epochs, a zero-initialized correction),
+  the landmark prior does not improve the ×8 model. The heatmaps are learned (heatmap loss
+  0.0059 → 0.0005), but the fine stage does not learn to use them.
+- **The control** was trained from the same commit `dda1f80`.
+- **Not tried:** FSRNet trains its stages from scratch, with far longer schedules. A longer run,
+  a separate learning rate for the fine stage, or training without the reference start would
+  each be a new experiment beyond the ~30-minute limit for unconfirmed runs.
+
+**The selected variant on test:**
+- **Run:** `configs/train/prior_x8.yaml` (component weight 0) again, from the merge commit
+  `eb8a684`: `prior_x8-20261130-104514`, 2 epochs, 512 s.
+- **Evaluation:** the four synthetic protocols and WIDER `test`, plus val light and medium.
+
+| Protocol | ×8 reference | prior-guided |
+|---|---|---|
+| clean (bicubic) | 25.37 / 0.2617 / 0.3120 / 0.0681 | 25.40 / 0.2597 / 0.3110 / 0.0674 |
+| light | 24.39 / 0.2938 / 0.19677 / 0.0755 | 24.42 / 0.2925 / 0.19676 / 0.0742 |
+| medium | 23.05 / 0.3327 / 0.1191 / 0.0837 | 23.08 / 0.3312 / 0.1200 / 0.0828 |
+| heavy | 21.48 / 0.3809 / 0.0733 / 0.1008 | 21.50 / 0.3805 / 0.0739 / 0.1004 |
+| WIDER real: FID / KID ×10³ | 105.0 / 98.4 | 101.9 / 95.6 |
+
+PSNR-Y / LPIPS / ID similarity / NME on the synthetic levels.
+
+- **Gate** (`scripts/quality_gate.py --scale 8`): fails one of 27 checks, ID similarity on
+  light: 0.19676 against 0.19677. Every other check passes: LPIPS, PSNR-Y, NME, every subgroup
+  including the skin-tone groups, the spectral limit (0.53 / 0.44) and KID.
+- **Result:** the ×8 reference stays `srresnet_id_robust_x8-20261125-174436` (D25).
+- **Run-to-run spread:** the second run of the selected variant has val light ID 0.20186, against
+  0.20234 for the sweep run and 0.20179 for the reference. Its val margin over the reference
+  was therefore within the spread between runs.
+- **Spectral peak:** 0.12 for the reference, 0.22 for the sweep run and about 0.5 for the second
+  run (val and test). It stays below the limit of 1; where it comes from was not examined.
+- **Code kept:** the model, the losses and the landmarks in the training samples stay in the
+  package (`model: prior`), for a longer or from-scratch experiment if one is confirmed. The
+  inference pipeline and the ONNX export use the reference models and do not change.

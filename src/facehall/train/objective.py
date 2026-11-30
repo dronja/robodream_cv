@@ -1,7 +1,10 @@
 """The generator objective of one batch, and the discriminator update (Phase 3, PR 3.2, 3.3).
 
 ``Objective(sr, hr)`` returns the weighted sum of the pixel loss, the perceptual loss, the
-identity loss and the generator's adversarial loss. With an adversarial weight it also owns the
+identity loss and the generator's adversarial loss. A prior-guided model also passes its
+intermediate outputs (``aux``: the coarse SR and the landmark heatmaps) and the annotated HR
+landmarks, for the coarse pixel loss, the heatmap loss and the facial component loss
+(``facehall.losses.landmarks``). With an adversarial weight it also owns the
 discriminator and its optimizer: ``after_step`` updates the discriminator on the last batch,
 after the generator step, as ESRGAN alternates the two (arXiv:1809.00219, Sec. 4.1). The
 discriminator's learning rate follows the generator's schedule: it is scaled by the same factor.
@@ -17,8 +20,9 @@ from torch import nn
 
 from facehall.losses.adversarial import ragan_discriminator_loss, ragan_generator_loss
 from facehall.losses.identity import IdentityLoss
+from facehall.losses.landmarks import component_loss, heatmap_loss
 from facehall.losses.perceptual import PerceptualLoss
-from facehall.train.config import LossWeights
+from facehall.train.config import LossWeights, PriorLossConfig
 
 LossFunction = Callable[..., torch.Tensor]
 
@@ -36,6 +40,7 @@ class Objective:
         g_lr: float = 1.0,
         device: torch.device | None = None,
         precision: str = "fp32",
+        prior: PriorLossConfig | None = None,
     ) -> None:
         if weights.perceptual > 0 and perceptual is None:
             raise ValueError("a perceptual weight needs a perceptual loss")
@@ -53,6 +58,7 @@ class Objective:
         self.g_lr = g_lr
         self.device = device or torch.device("cpu")
         self.precision = precision
+        self.prior = prior or PriorLossConfig()
         self._last: tuple[torch.Tensor, torch.Tensor] | None = None
         self._window: dict[str, torch.Tensor] = {}
         self._epoch: dict[str, torch.Tensor] = {}
@@ -66,10 +72,37 @@ class Objective:
         enabled = self.precision == "bf16"
         return torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=enabled)
 
-    def __call__(self, sr: torch.Tensor, hr: torch.Tensor) -> torch.Tensor:
+    def __call__(
+        self,
+        sr: torch.Tensor,
+        hr: torch.Tensor,
+        *,
+        aux: dict[str, torch.Tensor] | None = None,
+        landmarks: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         parts: dict[str, torch.Tensor] = {}
         if self.weights.pixel > 0:
             parts["pixel"] = self.pixel(sr.float(), hr)
+        for name in ("coarse", "heatmap"):
+            if getattr(self.weights, name) > 0 and (aux is None or landmarks is None):
+                raise ValueError(f"the {name} loss needs a prior model's outputs and landmarks")
+        if self.weights.component > 0 and landmarks is None:
+            raise ValueError("the component loss needs the landmarks")
+        if self.weights.coarse > 0 and aux is not None:
+            parts["coarse"] = self.pixel(aux["coarse"].float(), hr)
+        if self.weights.heatmap > 0 and aux is not None and landmarks is not None:
+            parts["heatmap"] = heatmap_loss(
+                aux["heatmaps"], landmarks, hr.shape[-1], self.prior.sigma
+            )
+        if self.weights.component > 0 and landmarks is not None:
+            parts["component"] = component_loss(
+                sr,
+                hr,
+                landmarks,
+                eye=self.prior.eye_box,
+                mouth_width=self.prior.mouth_width,
+                mouth_height=self.prior.mouth_height,
+            )
         if self.perceptual is not None and self.weights.perceptual > 0:
             with self._autocast():
                 parts["perceptual"] = self.perceptual(sr, hr)

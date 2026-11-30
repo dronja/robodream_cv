@@ -2586,8 +2586,10 @@ tone (`facehall.eval.skintone`, `metrics.skin_tone` in the eight synthetic proto
 - **Groups**, by the person's median: ITA above 41°, 10° to 41°, and 10° or below
   (`ita_above_41`, `ita_10_to_41`, `ita_10_or_below`). The bounds merge the six ITA classes of
   Chardon et al. (1991) in pairs: very light and light, intermediate and tan, brown and dark.
-- **Not in the gate yet:** its thresholds are set after the references are measured, as for
-  D23.
+- **In the gate:** the three groups join the subgroup ID check of D23. A candidate may lose
+  at most 0.01 ID similarity in each of them against the reference (`subgroups` in
+  `configs/gate.yaml`). The threshold is a default chosen after the references were measured
+  (below), as for D23.
 - **The WIDER protocols** have no identities, so they get no groups.
 
 **Why:**
@@ -2653,3 +2655,65 @@ tone (`facehall.eval.skintone`, `metrics.skin_tone` in the eight synthetic proto
   and photos in warm, dim light.
 - **Small darkest group:** 55 people on test, so its means are uncertain. Its uncertainty is
   estimated by resampling people.
+
+**Results** (2026-11-30, commit `8b2c47e`, in a separate worktree):
+- **Runs:** bicubic and both references on the eight synthetic test protocols, 16 runs.
+- **Reproduction:** every earlier metric, subset, spectrum and input digest reproduced exactly.
+- **Intervals:** 95%, from resampling people (2,000 draws), on the paired differences of the
+  same images.
+
+Model minus bicubic upscale in ID similarity, per group, with the 95% interval:
+
+| Scale, level | ITA above 41° | 10° to 41° | 10° or below |
+|---|---|---|---|
+| ×4 clean (bicubic) | −0.026 [−0.028, −0.024] | −0.035 [−0.037, −0.033] | −0.036 [−0.043, −0.030] |
+| ×4 light | −0.066 [−0.069, −0.064] | −0.075 [−0.078, −0.072] | −0.073 [−0.081, −0.066] |
+| ×4 medium | −0.039 [−0.042, −0.035] | −0.057 [−0.061, −0.053] | −0.052 [−0.061, −0.043] |
+| ×4 heavy | +0.006 [+0.002, +0.010] | −0.014 [−0.019, −0.010] | −0.012 [−0.024, −0.000] |
+| ×8 clean (bicubic) | +0.001 [−0.003, +0.004] | −0.013 [−0.018, −0.009] | −0.010 [−0.024, +0.003] |
+| ×8 light | +0.009 [+0.006, +0.013] | −0.004 [−0.009, +0.001] | +0.001 [−0.010, +0.014] |
+| ×8 medium | +0.035 [+0.031, +0.039] | +0.024 [+0.019, +0.029] | +0.025 [+0.013, +0.036] |
+| ×8 heavy | +0.034 [+0.030, +0.038] | +0.024 [+0.019, +0.029] | +0.019 [+0.005, +0.032] |
+
+**The gap between the darkest and the lightest group**, in model minus bicubic, with both
+groups weighted to the same sex mix (the test split's 38.7% `Male` = 1):
+
+| Level | ×4 | ×8 |
+|---|---|---|
+| clean (bicubic) | −0.014 [−0.021, −0.008] | −0.020 [−0.031, −0.007] |
+| light | −0.009 [−0.018, −0.000] | −0.014 [−0.025, −0.003] |
+| medium | −0.014 [−0.022, −0.006] | −0.017 [−0.029, −0.005] |
+| heavy | −0.016 [−0.026, −0.005] | −0.015 [−0.028, −0.003] |
+
+**Observations:**
+- **Absolute ID** is higher in the darker groups, for the bicubic upscale too (×4 light, model:
+  0.469 / 0.490 / 0.497). This follows the sex mix: `Male` = 1 faces score higher for every
+  model (PR 1.7). It is not a gain for darker skin.
+- **Against the bicubic upscale,** both models lose 0.01–0.02 more ID on the darkest group than
+  on the lightest, at every level and both scales. Weighting both groups to the same sex mix
+  does not remove the gap; every interval excludes zero.
+- **Few people behind it:** within men, the gap is about zero; its interval includes zero
+  everywhere except ×8 heavy. Within women it is −0.012 to −0.033. But the darkest group has
+  only 15 women (210 images), against 42 men (625 images). The gap therefore rests on few
+  people, and the bootstrap over 15 people is only approximate.
+- **Possible reasons** (not tested):
+  - fewer such faces in the training data (the ITA of the train split was not measured);
+  - the dim, warm-lit photos that fall into the darkest group;
+  - the recognition model's own behaviour on darker faces.
+- **NME** rises towards the darker groups for the models and the bicubic upscale alike. ×4
+  light: model 0.052 / 0.060 / 0.068, bicubic 0.081 / 0.088 / 0.104. So YuNet is less precise
+  on these faces, or the photos are harder. The models' improvement over bicubic is, if
+  anything, larger on darker faces (×4 light: −0.029 / −0.028 / −0.036).
+
+**Gate threshold** (default, as for D23):
+- **The rule:** 0.01 per skin-tone group, the value of the other subgroups.
+- **Noise:** in the darkest group, the 95% half-width of a paired difference between two models
+  is 0.006–0.008. 0.01 is about 2.5–3.5 standard errors, so a model no worse than the reference
+  fails a group by chance in under about 1% of the checks.
+- **Replayed** on every earlier gate pair (PR 3.1–3.8), from the per-image results: no verdict
+  changes. Only the ESRGAN recipe fails the groups, and it already failed.
+  - Each identity-loss candidate gained more ID on the darkest group than on the lightest
+    against its predecessor. For example, the ×4 reference against `srresnet_x4` on light:
+    +0.031 / +0.032 / +0.038.
+- **What the gate does not do:** it compares a candidate with the reference in each group, not
+  the groups with each other. The gap above is reported in the model card, not gated.

@@ -94,7 +94,8 @@ In videos, face tracks smooth the landmarks between frames (PR 4.5).
 - celebrities, mostly near-frontal, well lit and made up, which real low-quality photos are not;
 - every HR target carries JPEG compression artifacts;
 - the only demographic annotations are CelebA's binary attributes (`Male`, `Young`, `Pale_Skin`
-  and others); there is no skin-tone scale (D10).
+  and others); there is no skin-tone scale. The evaluation estimates apparent skin tone from
+  the photos instead (§7.3, D43). The skin-tone mix of the training split was not measured.
 
 ## 6. Training procedure
 
@@ -202,7 +203,17 @@ better, for LPIPS lower:
 ### 7.3 Subgroups
 
 ID similarity of the model, with the bicubic upscale in brackets. The subgroups are CelebA's
-binary attributes:
+binary attributes and three groups of apparent skin tone (D43, measured 2026-11-30).
+
+**How the skin-tone groups are made:**
+- each photo gets the Individual Typology Angle (ITA) of the colour of its cheeks in the
+  original;
+- each person gets the median of their photos;
+- the groups are ITA above 41° (lighter), 10° to 41°, and 10° or below (darker).
+
+This is a coarse, relative estimate from celebrity photos, affected by lighting, white balance,
+make-up and tan. It is not a skin type and not a Fitzpatrick class. On test, the groups hold
+592, 353 and 55 people:
 
 **×4**
 
@@ -215,6 +226,9 @@ binary attributes:
 | `Male` = 0 | 12,246 | 0.665 (0.692) | 0.461 (0.527) | 0.300 (0.335) | 0.188 (0.177) |
 | `Young` = 1 | 15,113 | 0.677 (0.704) | 0.471 (0.538) | 0.309 (0.347) | 0.194 (0.186) |
 | `Young` = 0 | 4,848 | 0.698 (0.734) | 0.495 (0.574) | 0.325 (0.392) | 0.205 (0.233) |
+| skin tone: ITA above 41° | 12,753 | 0.674 (0.700) | 0.469 (0.536) | 0.308 (0.347) | 0.193 (0.187) |
+| skin tone: 10° to 41° | 6,373 | 0.695 (0.730) | 0.490 (0.565) | 0.322 (0.379) | 0.203 (0.217) |
+| skin tone: 10° or below | 835 | 0.705 (0.741) | 0.497 (0.570) | 0.317 (0.369) | 0.195 (0.207) |
 
 **×8**
 
@@ -227,6 +241,9 @@ binary attributes:
 | `Male` = 0 | 12,246 | 0.292 (0.292) | 0.186 (0.176) | 0.114 (0.081) | 0.073 (0.041) |
 | `Young` = 1 | 15,113 | 0.306 (0.303) | 0.194 (0.182) | 0.118 (0.082) | 0.073 (0.039) |
 | `Young` = 0 | 4,848 | 0.332 (0.355) | 0.207 (0.223) | 0.121 (0.107) | 0.075 (0.055) |
+| skin tone: ITA above 41° | 12,753 | 0.303 (0.302) | 0.194 (0.184) | 0.119 (0.085) | 0.075 (0.041) |
+| skin tone: 10° to 41° | 6,373 | 0.328 (0.341) | 0.203 (0.207) | 0.120 (0.096) | 0.072 (0.048) |
+| skin tone: 10° or below | 835 | 0.329 (0.339) | 0.197 (0.196) | 0.110 (0.085) | 0.060 (0.041) |
 
 Observations:
 - **`Male` = 0 has a lower ID similarity than `Male` = 1** everywhere, for the bicubic upscale
@@ -238,12 +255,26 @@ Observations:
   inputs. This fits what the evaluation grids show: the models make older people look younger.
 - **Against the bicubic upscale, the models also do worse on `Male` = 1 than on `Male` = 0** on
   every level at both scales, by 0.005–0.032.
-- **Uncertainty:** these are differences of means; no confidence intervals were computed, and
-  the smallest of them (0.005–0.010) may be within noise.
-- **The quality gate** limits the drop of each subgroup against the previous reference to 0.01
-  (D23). It does not compare subgroups with each other.
-- **Not measured:** skin tone (no annotation, D10), age beyond the binary `Young`, and any
-  subgroup on real photos (WIDER FACE has no such labels).
+- **Against the bicubic upscale, the models do worse on the darkest skin-tone group than on the
+  lightest,** on every level at both scales:
+  - by 0.009–0.020 ID, with both groups weighted to the same sex mix;
+  - the 95% intervals, from resampling people, exclude zero everywhere (D43);
+  - most of the gap comes from the 15 women of the darkest group (210 images); within men it
+    is about zero. So it rests on few people.
+  - Possible reasons, not tested: fewer such faces in training, the dim and warm-lit photos
+    in that group, and the recognition model itself.
+- **Higher absolute ID in the darker groups** follows their sex mix: the darkest group is 75%
+  `Male` = 1, the lightest 26%. It is not a gain for darker skin.
+- **Landmark error** is higher in the darker groups for the models and the bicubic upscale
+  alike (×4 light: 0.052 / 0.060 / 0.068 for the model). The models' gain over bicubic is not
+  smaller there.
+- **Uncertainty:** the `Male` and `Young` figures are differences of means, without intervals,
+  and the smallest of them (0.005–0.010) may be within noise.
+- **The quality gate** limits the drop of each subgroup, the skin-tone groups included, against
+  the previous reference to 0.01 (D23, D43). It does not compare subgroups with each other, so
+  the gap above is reported, not gated.
+- **Not measured:** a calibrated skin type, age beyond the binary `Young`, and any subgroup on
+  real photos (WIDER FACE has no such labels).
 
 ### 7.4 End to end in a picture
 
@@ -313,8 +344,10 @@ On a Ryzen 9 9950X with an RTX 6000 Ada, a small photo with one face takes 18 ms
   lighting, age range and skin tones.
 - **The metrics themselves:** ID similarity comes from a recognition model trained on face
   photos, which may be biased across subgroups; FID and KID reward invention (§7.5).
-- **Not measured:** skin tone, real videos. The landmark error covers five points only (eyes,
-  nose tip, mouth corners), not the brows, the eye shape or the face contour.
+- **Darker skin:** against a bicubic upscale, the models lose 0.01–0.02 more ID on the darkest
+  apparent skin-tone group than on the lightest (§7.3). The finding rests on few people.
+- **Not measured:** a calibrated skin type, real videos. The landmark error covers five points
+  only (eyes, nose tip, mouth corners), not the brows, the eye shape or the face contour.
 
 ## 9. Licenses and third-party components
 

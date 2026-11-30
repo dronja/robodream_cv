@@ -18,6 +18,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+.venv-desktop/
 build/
 dist/
 .pytest_cache/

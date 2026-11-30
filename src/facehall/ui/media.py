@@ -9,6 +9,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -70,8 +71,11 @@ def media_file(text: str) -> tuple[Path, Kind]:
 # --- folders ------------------------------------------------------------------------------
 
 
-def listing(folder: Path, *, hidden: bool = False) -> dict[str, Any]:
-    """The subfolders, images and videos of ``folder``: folders first, then by name."""
+def listing(folder: Path, *, hidden: bool = False, videos: bool = True) -> dict[str, Any]:
+    """The subfolders, images and videos of ``folder``: folders first, then by name.
+
+    ``videos=False`` (the desktop app, photos only) leaves the videos out.
+    """
     folder = folder.expanduser()
     if not folder.is_absolute():
         raise ValueError(f"{folder}: give an absolute path")
@@ -87,7 +91,7 @@ def listing(folder: Path, *, hidden: bool = False) -> dict[str, Any]:
                     entries.append({"name": entry.name, "path": entry.path, "kind": "dir"})
                     continue
                 found = kind(Path(entry.name)) if entry.is_file() else None
-                if found is not None:
+                if found is not None and (videos or found == "image"):
                     stat = entry.stat()
                     entries.append(
                         {
@@ -109,6 +113,36 @@ def listing(folder: Path, *, hidden: bool = False) -> dict[str, Any]:
     }
 
 
+def child_env() -> dict[str, str] | None:
+    """The environment for a system program (``xdg-open``, ``xdg-user-dir``).
+
+    A PyInstaller build (the desktop app, D45) points ``LD_LIBRARY_PATH`` at its own libraries
+    and keeps the original in ``LD_LIBRARY_PATH_ORIG``; a system program needs the original.
+    None (the inherited environment) when not frozen.
+    """
+    if not getattr(sys, "frozen", False):
+        return None
+    env = dict(os.environ)
+    original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is None:
+        env.pop("LD_LIBRARY_PATH", None)
+    else:
+        env["LD_LIBRARY_PATH"] = original
+    return env
+
+
+def nearest_folder(text: str, home: Path) -> Path:
+    """The nearest existing folder of the absolute path ``text`` (``~`` expanded), else
+    ``home``: where a file dialog starts."""
+    path = Path(text).expanduser() if text else home
+    if not path.is_absolute():
+        return home
+    for folder in (path, *path.parents):
+        if folder.is_dir():
+            return folder
+    return home
+
+
 def user_dir(name: str, home: Path) -> Path | None:
     """An XDG user folder (PICTURES, VIDEOS, …), if it exists and is not the home folder.
 
@@ -120,7 +154,12 @@ def user_dir(name: str, home: Path) -> Path | None:
     if command is not None:
         try:
             text = subprocess.run(
-                [command, name], capture_output=True, text=True, timeout=5, check=True
+                [command, name],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+                env=child_env(),
             ).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             text = ""
@@ -130,10 +169,12 @@ def user_dir(name: str, home: Path) -> Path | None:
     return found if found.is_dir() and found != home else None
 
 
-def places(home: Path) -> list[dict[str, str]]:
+def places(home: Path, *, videos: bool = True) -> list[dict[str, str]]:
     """Shortcuts for the file dialog: the home folder and the XDG media folders."""
     found = [{"id": "home", "path": str(home)}]
     for name in ("PICTURES", "VIDEOS", "DESKTOP", "DOWNLOAD"):
+        if name == "VIDEOS" and not videos:
+            continue
         path = user_dir(name, home)
         if path is not None:
             found.append({"id": name.lower(), "path": str(path)})

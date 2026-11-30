@@ -18,6 +18,14 @@ change the command line, the API and the model contract. Model versions and thei
   session key (D41).
 - `ui` settings in `configs/pipeline/default.yaml`. The records in the marks of the outputs do
   not include them, so `facehall enhance` writes the same records as before.
+- **Desktop app** (D45): the page of `facehall ui` in a window of its own (pywebview: Qt
+  WebEngine on Linux, WebView2 on Windows, WKWebView on macOS), for photos only. It restores
+  faces with the ONNX models of its models folder on the CPU, without PyTorch, and opens the
+  system's file dialogs. `scripts/build_desktop.py` builds it with PyInstaller into
+  `dist/facehall-desktop/` from a new dependency group `desktop`; `--self-check` checks a build.
+  Checked on Linux only.
+- `facehall.ui`: a photos-only mode, `POST /api/choose` for native dialogs, `prepare()`, and
+  `ui.desktop_port` (8101). `facehall ui` itself is unchanged.
 - **Landmark error (NME)** in `facehall eval` (D42): the YuNet detector finds five landmarks in
   the output and in the original, and their mean distance over the eye distance is reported per
   image and per subset. Images without a face found are counted, not scored. The eight

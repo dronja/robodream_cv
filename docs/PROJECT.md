@@ -176,6 +176,9 @@ As of 2026-11-30:
   English and Ukrainian. It chooses photos, videos and folders on this computer, runs the
   enhancement in a queue, compares each result with its original and writes the outputs to a
   folder per run (§9).
+- **Desktop app** (PR 5.7, in review; D45): the same page in a window of its own, for Linux,
+  Windows and macOS, photos only. Built and checked on this Linux machine only; Windows and
+  macOS are unverified until built there (§9).
 - **All phases of the plan are done,** and so is every Phase 3 item (the prior-guided model
   without a gain, PR 3.13). What remains is optional: a longer or from-scratch prior-guided
   model (needs confirmation: over 30 min), H.264/H.265 degradations (Phase 2), and the
@@ -217,6 +220,8 @@ robodream_cv/
 ├── .dockerignore              # build context: pyproject, uv.lock, README, LICENSE, src/,
 │                              # the pipeline config only
 ├── docker/                    # Dockerfile.cpu, Dockerfile.gpu: the service images (PR 5.4)
+├── desktop/                   # the desktop app's build (D45): facehall-desktop.spec
+│                              # (PyInstaller), launcher.py, icon.png
 ├── src/facehall/              # __init__.py (version 0.1.0; ONNX Runtime telemetry off),
 │                              # cli.py (--version, train [--resume], eval, enhance,
 │                              # export onnx, serve, ui)
@@ -257,7 +262,10 @@ robodream_cv/
 │   ├── ui/                    # `facehall ui`, the web interface (PR 5.6, D41): app.py (page and
 │   │                          # local API: key, Host check, CSP), batches.py (queue, worker),
 │   │                          # media.py (folder listings, previews, crops), static/ (index.html,
-│   │                          # app.css: Material Design 3, app.js, i18n.json: en, uk)
+│   │                          # app.css: Material Design 3, app.js, i18n.json: en, uk);
+│   │                          # photos-only mode and native dialogs for the desktop app (D45)
+│   ├── desktop.py             # the desktop app (D45): the page in a pywebview window, its
+│   │                          # folders, server thread, native dialogs, --self-check
 │   └── align/                 # similarity.py (Umeyama, matrices), template.py,
 │                              # warp.py (warp, inverse warp, resample_crop),
 │                              # detect.py (YuNet face detector, D31; tiles and
@@ -271,7 +279,8 @@ robodream_cv/
 │                              # measure_detection.py (D31), evaluate_pipeline.py (PR 4.2),
 │                              # measure_temporal.py (PR 4.5), measure_onnx.py (PR 5.1),
 │                              # compare_backends.py (PR 5.2), smoke_image.py (PR 5.4),
-│                              # benchmark_images.py (PR 5.5)
+│                              # benchmark_images.py (PR 5.5),
+│                              # build_desktop.py (the desktop app, D45; stdlib and uv only)
 ├── tests/                     # conftest (load_script, synthetic prepared dataset); import, CLI,
 │                              # legacy layout, dependency
 │                              # smoke, license report, provenance, manifest, CelebA preparation,
@@ -280,7 +289,7 @@ robodream_cv/
 │                              # degradation matching, quality gate, losses, spectrum,
 │                              # face detection, inference pipeline, enhance, video, export,
 │                              # restoration backends, REST API (one test each runs with PyTorch
-│                              # imports blocked), web interface
+│                              # imports blocked), web interface, desktop app
 ├── docs/                      # PROJECT.md, DECISIONS.md, DATA.md, THIRD_PARTY_LICENSES.md,
 │                              # RESULTS.md, MODEL_CARD.md, models.sha256, USAGE.md (user guide)
 └── legacy/                    # read only: FH.ipynb (image outputs removed, D40), FNet_24.keras,
@@ -296,6 +305,10 @@ robodream_cv/
 - Dependency groups `image-cpu` and `image-gpu` (PR 5.4): what the service images install from
   `uv.lock`, without PyTorch: fastapi, numpy, omegaconf, opencv-python-headless, pillow, uvicorn,
   and `onnxruntime` or `onnxruntime-gpu[cuda,cudnn]`. A test keeps their bounds equal to the
+  package's.
+- Dependency group `desktop` (D45): the `inference` group, `onnxruntime`, pywebview, PyInstaller,
+  and on Linux PySide6 with qtpy. Installed into `.venv-desktop` (gitignored, 1.1 GB here) by
+  `scripts/build_desktop.py`, never into `.venv`. A test keeps its shared bounds equal to the
   package's.
 - PyTorch build: by default torch comes from PyPI (CUDA 13.2 on Linux). The `cpu` extra switches
   to the CPU-only build from `download.pytorch.org/whl/cpu`; the `cpu` and `cuda` extras are
@@ -536,6 +549,7 @@ The authoritative log, with reasons, is [`DECISIONS.md`](DECISIONS.md).
 | D42 | Landmark error (NME) in every synthetic evaluation: five YuNet points on SR against YuNet on HR, over the annotated eye distance; images without a face counted, not scored |
 | D43 | Apparent skin-tone subgroups (amends D10): the ITA of the HR cheeks, a median per person, three groups (above 41°, 10–41°, 10° or below); in the gate's subgroup ID check |
 | D44 | Prior-guided model at ×8 (coarse SR → five landmark heatmaps → fine SR, from the ×8 reference) with a component loss; selected on val by the gate rules; fails the gate on test, the ×8 reference stays |
+| D45 | Desktop app: the page of `facehall ui` in a pywebview window (WebView2, WKWebView, Qt WebEngine on Linux), photos only, ONNX models on the CPU from a models folder of the user, native dialogs through the page's server, PyInstaller; local builds only, Linux checked |
 
 ## 8. Licenses — status
 
@@ -556,6 +570,7 @@ The rules and the known-license table are in `CLAUDE.md` §8. The record for eve
 | VGG19 weights for the perceptual loss (torchvision) | Approved and downloaded on 2026-11-25 (PR 3.2). Terms follow the ImageNet training data, *needs verification* (`docs/THIRD_PARTY_LICENSES.md` §3) |
 | facenet weights for the identity loss (facenet-pytorch, VGGFace2) | Approved and downloaded on 2026-11-25 (PR 3.3) with the weight license unknown: the code of facenet-pytorch and of David Sandberg's facenet is MIT, the weights state no license, and the VGGFace2 terms *need verification* (`docs/THIRD_PARTY_LICENSES.md` §3). Not to be distributed without a separate review |
 | InceptionV3 weights for FID/KID (torch-fidelity) | Approved and downloaded (D21). Apache 2.0 per the torch-fidelity source; the ImageNet terms *need verification* (`docs/THIRD_PARTY_LICENSES.md` §3) |
+| Desktop app (D45) | pywebview BSD-3-Clause; PySide6 and Qt LGPL-3.0 (Linux only), with Chromium inside Qt WebEngine, whose notices were *not reviewed*; PyInstaller GPL-2.0-or-later with its bootloader exception. Local builds only (D13): review the LGPL and Chromium terms before giving a build to anyone (`docs/THIRD_PARTY_LICENSES.md` §4.7) |
 | Web interface assets (PR 5.6) | Material Icons: Apache-2.0, checked. The Material Design 3 values are written by hand; the terms of the guidelines *need verification* (`docs/THIRD_PARTY_LICENSES.md` §4.6) |
 | Docker images (PR 5.4) | Local only, not published (D13). The GPU image holds NVIDIA proprietary CUDA libraries, both hold the FFmpeg libraries of the OpenCV wheel, and the Debian packages of the base image are not reviewed (`docs/THIRD_PARTY_LICENSES.md` §4.5). Review before publishing an image |
 | ONNX Runtime telemetry | Its official builds send telemetry to Microsoft by default (`Privacy.md` in the wheel). Turned off in facehall and in the images (PR 5.4) |
@@ -1944,6 +1959,32 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
     - **Both languages and themes,** 1440 and 390 px wide.
     - **An output "folder" that is a file** is refused with a readable message.
     - **The log** holds no query strings.
+- **The desktop app (PR 5.7, in review).** Decision, defaults, checks and reasons in
+  `DECISIONS.md` (D45); the user's guide in `USAGE.md` §7.
+  - **What it is:** the page of `facehall ui` in a window of its own (pywebview), for photos
+    only, on Linux, Windows and macOS.
+    - **Server:** the same FastAPI app, in a thread of the app, on `127.0.0.1:8101` with a
+      session key.
+    - **Window:** WebView2 on Windows, WKWebView on macOS, Qt WebEngine (PySide6) on Linux.
+    - **Models:** `x4.onnx` and `x8.onnx` in the app's models folder (Linux
+      `~/.local/share/facehall/models`) or `$FACEHALL_MODELS`, run by ONNX Runtime on the CPU.
+      YuNet is built in.
+  - **Changes to `facehall.ui`** (`facehall ui` unchanged):
+    - a photos-only mode (`Settings.videos`, `Batches(videos=False)`): no videos in listings,
+      in runs or in the settings; texts with a `:photos` variant;
+    - native dialogs through `POST /api/choose`, because pywebview's own bridge would need
+      `unsafe-eval` in the page's policy;
+    - `prepare()`, shared with `facehall ui`;
+    - `UiConfig.desktop_port`.
+  - **Build:** `scripts/build_desktop.py` syncs the `desktop` group into `.venv-desktop` and runs
+    PyInstaller (`desktop/facehall-desktop.spec`). The result is `dist/facehall-desktop/`, one
+    folder, with a `.desktop` launcher on Linux.
+    - It takes about 12 s here after the first sync; the sync downloads about 1.1 GB once.
+    - Size on Linux: 727 MB on disk, after dropping QML, unused Qt modules and other
+      translations (889 MB before).
+  - **Checked** on this machine: the full flow from the source, driven by a script (offscreen Qt,
+    English and Ukrainian); the built app's `--self-check`, offscreen (1.1 s) and in a window on
+    Wayland. Windows and macOS: not built.
 
 ## 10. Roadmap and progress
 
@@ -2098,6 +2139,9 @@ hundred images, 1–2 epochs, under 5 min) comes before every full run. Full tra
 - [x] **PR 5.6** `feat(ui):` `facehall ui`, a local web interface in Material Design 3, English
       and Ukrainian: local file and folder choice, a queue of runs with progress and cancel, a
       viewer (compare slider, faces, details, videos), outputs in a folder per run (D41, §9)
+- [x] **PR 5.7** `feat(desktop):` the desktop app (D45): the page in a window of its own,
+      photos only, native dialogs, `scripts/build_desktop.py` (PyInstaller); built and checked on
+      Linux, Windows and macOS unverified (§9)
 - [ ] Gradio demo (not planned: replaced by the web interface, D41)
 
 **Done when** `docker run` + `curl` returns an enhanced image and the latency is documented.
@@ -2242,6 +2286,16 @@ Closed:
   their folders, but the page no longer shows them (PR 5.6).
 - The web interface was checked in Chrome only (headless), on synthetic scenes; Firefox and
   Safari were not tried (PR 5.6).
+- The desktop app (D45) was built and checked on this Linux machine only. The Windows
+  (WebView2, pythonnet) and macOS (WKWebView, pyobjc) code paths and their PyInstaller builds
+  have never run, and the native file dialog was answered by a script, not used by hand on the
+  desktop. A new build should be run with `--self-check` first.
+- The Linux build is 727 MB, almost all of it Qt WebEngine (Chromium, 204 MB in one library),
+  OpenCV and ONNX Runtime. It drops QML and unused Qt modules by name (D45); a PySide6 update
+  that moves a needed piece into one of those names would break the window, which
+  `--self-check` shows.
+- The desktop app's server takes port 8101; if another program holds it, the app takes a free
+  port, and the page's settings (kept per origin) are not found for that start.
 - The REST API has no authentication (D13). Bound to another address than 127.0.0.1, anyone
   who can reach it can send photos; the service only logs a warning.
 - A request that times out still runs to the end if it has started, since a thread cannot be
@@ -2366,6 +2420,18 @@ uv run python scripts/benchmark_images.py --image facehall:gpu --gpu --label doc
 uv run python scripts/benchmark_images.py --image facehall:cpu --cpuset 0-3 --label docker-cpu-4
 uv run python scripts/benchmark_images.py --local .venv/bin/facehall --label local-cpu
 uv run python scripts/benchmark_images.py --stages --label stages-cpu   # parts of a request
+```
+
+Desktop app (D45; `uv run --no-project` keeps the project's PyTorch environment out):
+
+```bash
+uv run --no-project scripts/build_desktop.py           # .venv-desktop + dist/facehall-desktop/
+uv run --no-project scripts/build_desktop.py --check   # build, then the app's --self-check
+uv run --no-project scripts/build_desktop.py --run     # run from src/, without a build
+uv run --no-project scripts/build_desktop.py --run -- --debug   # with the window's web inspector
+dist/facehall-desktop/facehall-desktop                 # the built app (Linux)
+dist/facehall-desktop/facehall-desktop --self-check    # page, models and detector, then quit
+cp models/x4.onnx models/x8.onnx ~/.local/share/facehall/models/   # the app's models (Linux)
 ```
 
 Web interface (PR 5.6, D41):

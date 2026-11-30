@@ -2853,3 +2853,107 @@ PSNR-Y / LPIPS / ID similarity / NME on the synthetic levels.
 - **Code kept:** the model, the losses and the landmarks in the training samples stay in the
   package (`model: prior`), for a longer or from-scratch experiment if one is confirmed. The
   inference pipeline and the ONNX export use the reference models and do not change.
+
+### D45 — A desktop app for photos: the page of `facehall ui` in a window of its own
+**Decision** (the user, 2026-11-30): an app for Linux, Windows and macOS, like the web interface
+(D41), for photos only, without videos. The user chose:
+- pywebview with the existing page, rather than a second interface in another toolkit;
+- a local build only: built and checked on this Linux machine. The code and the instructions for
+  Windows and macOS are there, unverified until someone builds them. No CI artifacts, no
+  GitHub release (D13, D39).
+
+**Defaults** (taken without a separate question):
+- **Entry:** `python -m facehall.desktop` and the built `facehall-desktop`; no new `facehall`
+  subcommand, since the development environment has no pywebview. `scripts/build_desktop.py`
+  syncs the environment, builds (`--check`: and runs the self-check) or runs from the source
+  (`--run`). It needs only `uv` and the standard library (`uv run --no-project`), not the
+  project's PyTorch environment.
+- **Environment:** a dependency group `desktop` (the `inference` group, `onnxruntime`,
+  pywebview, PyInstaller, and on Linux PySide6 with qtpy) in `.venv-desktop`. No PyTorch: the
+  models run in ONNX Runtime on the CPU (D34).
+- **Window:**
+  - Windows: WebView2 through pythonnet;
+  - macOS: WKWebView through pyobjc;
+  - Linux: Qt WebEngine (PySide6, LGPL). pywebview's GTK backend would need PyGObject, which
+    has no wheels on PyPI and would be compiled against system headers that are not installed
+    here; Qt WebEngine comes as wheels.
+- **Server:** the FastAPI app of `facehall ui` in a thread, on 127.0.0.1, with a new session key
+  per start in the window's address, and the same `Host` check and content security policy.
+  Port `ui.desktop_port` (8101): a fixed port keeps the page's origin, so its settings and
+  language, kept in the window's persistent storage (`<data folder>/webview`), stay between
+  starts. If the port is taken, the app takes a free one and the settings are not kept for that
+  start.
+- **Photos only** (`Settings.videos`, `Batches(videos=False)`): folder listings without videos,
+  a video given by itself is refused, videos inside a chosen folder are left out, the video
+  settings are hidden, and texts that name videos have a photos-only variant (`<key>:photos`
+  in `i18n.json`). `facehall ui` is unchanged.
+- **Native dialogs** through the page's server (`POST /api/choose`). The server shows the dialog
+  with pywebview and answers with the chosen photos or folder. pywebview's own bridge into the
+  page builds its functions with `new Function`, which the policy forbids (`unsafe-eval`), and
+  the policy stays as in D41. One dialog at a time (409 for a second). pywebview's injected
+  stylesheet is refused by the same policy; it only styles its drag regions, which the page does
+  not use.
+- **Models:** `x4.onnx` and `x8.onnx` from `facehall export onnx`, in the app's models folder
+  (`<data folder>/models`: `~/.local/share/facehall` on Linux, `%LOCALAPPDATA%\facehall` on
+  Windows, `~/Library/Application Support/facehall` on macOS) or in `$FACEHALL_MODELS`. Not
+  built in (D39). For a missing scale, the page names the folder to put it in.
+- **YuNet** (MIT, D31) is built in, checked against its pinned sha256 when downloaded. Without a
+  build: `$FACEHALL_WEIGHTS`, then the models folder.
+- **Closing during a run** asks first, in the system's language (English or Ukrainian), then
+  cancels the run. The app waits up to 10 s for the photo in progress (`Batches.close`), so a
+  very large photo may be left unwritten.
+- **The viewer** has no download button: the outputs are files on the disk already.
+- **Build:** PyInstaller, one folder, which starts faster and keeps Qt's LGPL libraries separate
+  files.
+  - On Linux the build leaves out every QML plugin, the Qt modules only those need (3D, Charts,
+    Multimedia, …) and the translations other than English and Ukrainian: 889 → 727 MB.
+  - Windows and macOS keep PyInstaller's defaults.
+  - The icon is the page's `icon.svg` rendered to `desktop/icon.png`; the build makes `.ico` and
+    `.icns` from it with Pillow.
+  - On Linux the build writes a launcher file, `facehall-desktop.desktop`.
+- **Self-check** (`--self-check`): it opens the window and checks that:
+  - the page and its assets load;
+  - `/api/info` reports the desktop mode;
+  - every available model restores a synthetic face;
+  - the detector runs.
+
+  The window then closes, and the exit code gives the result. It is meant for a new build on a
+  new machine.
+- **A frozen Linux app** gives the system programs it starts (`xdg-open`, `xdg-user-dir`) the
+  original `LD_LIBRARY_PATH` instead of its own.
+- **Log:** to stderr, or to `<data folder>/desktop.log` where a windowed app has none (Windows).
+  The same request log as `facehall ui`: no query strings, no image content.
+
+**Why:**
+- **One interface:** the page, its texts and its tests stay one. The app adds a window, dialogs
+  and packaging, not a second interface.
+- **The system's web view on Windows and macOS:** no browser engine to ship there.
+- **Dialogs through the server:** this keeps the strict content security policy.
+- **Photos only:** the user's choice. It also removes ffmpeg, which `facehall enhance` needs for
+  videos and which the app would otherwise have to find or ship (GPL build, THIRD_PARTY §4.4).
+
+**Checked** (2026-11-30, this machine, Ubuntu 26.04 with Wayland):
+- **Tests:**
+  - 23 in `tests/test_desktop.py`: folders per platform, config, detector weights, language,
+    port, the served page, the model check, a tiny ONNX model, the package boundary with the
+    left-out packages blocked, and the build script;
+  - 8 in `tests/test_ui.py`: photos only, the dialog endpoint, one dialog at a time, the photo
+    texts.
+- **From the source, driven by a script** (Qt offscreen, English and Ukrainian):
+  - the page in photos-only mode;
+  - a folder listing without its video;
+  - a video refused, and skipped inside a folder;
+  - the three native dialogs (photos, a folder, the output folder), opened by the page's buttons
+    and answered;
+  - a run of five synthetic CelebA mosaics at ×4 started from the page;
+  - closing during the run asks, and "No" keeps the window;
+  - the viewer has no download button.
+
+  The screenshots stay local (D19).
+- **The built app** (727 MB on disk): `--self-check` passes with both reference models and the
+  built-in YuNet, offscreen in 1.1 s and in a window on the Wayland session (Chromium renders
+  with Vulkan there).
+- **Not checked:**
+  - the Windows and macOS builds;
+  - a native dialog used by hand on the desktop. Offscreen, Qt shows its own dialog; on GNOME it
+    may use the desktop portal or GTK's.

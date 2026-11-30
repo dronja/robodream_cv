@@ -190,6 +190,42 @@ bundles no font, framework or script library. It contains:
 
 The page uses the system fonts; Roboto is named first in the font list but is not shipped.
 
+### 4.7 Desktop app
+
+The desktop app (D45, `src/facehall/desktop.py`, `desktop/`) installs the `desktop` dependency
+group of `pyproject.toml` into an environment of its own (`.venv-desktop`) and is frozen with
+PyInstaller. Builds are local only and not distributed (D13). Besides the packages of the
+`inference` group and onnxruntime (§4.3), the group locks the packages below. Licenses from the
+package metadata (`scripts/license_report.py` in `.venv-desktop`, 2026-11-30); the packages of
+other platforms, not installed here, from their PyPI metadata, and clr-loader, which states none,
+from its repository's `LICENSE` (through the GitHub API).
+
+| Package | Version | License | In the app on |
+|---|---|---|---|
+| pywebview | 6.2.1 | BSD-3-Clause | all |
+| bottle, proxy-tools, typing-extensions | 0.13.5, 0.1.0, 4.16.0 | MIT, MIT, PSF-2.0 | all (pywebview's dependencies) |
+| PySide6 (pyside6, -essentials, -addons, -webengine, -pdf) and shiboken6 | 6.12.0 (webengine, pdf 6.12.0.140) | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | Linux: the window (Qt WebEngine) |
+| qtpy | 2.4.3 | MIT | Linux |
+| pythonnet, clr-loader, cffi, pycparser | 3.2.1, 0.3.1, 2.1.1, 3.12 | MIT, MIT, MIT-0, BSD-3-Clause | Windows: the window (WebView2 through .NET) |
+| pyobjc-core and the frameworks Cocoa, Quartz, Security, UniformTypeIdentifiers, WebKit | 13.1 | MIT | macOS: the window (WKWebView) |
+| pyinstaller | 6.22.3 | GPL-2.0-or-later, with the "Bootloader Exception" for the bootloader and loader files embedded in the app; its run-time hooks are Apache-2.0 (`COPYING.txt` in the wheel) | build only, plus its bootloader and run-time hooks |
+| pyinstaller-hooks-contrib, altgraph, setuptools, packaging | 2026.10, 0.17.5, 84.2.1, 26.3 | GPL-2.0-or-later for the hooks, Apache-2.0 for the run-time hooks that go into the app (its `LICENSE`); MIT; MIT; Apache-2.0 OR BSD-2-Clause | build only, run-time hooks in the app |
+| macholib, pefile, pywin32-ctypes | 1.16.4, 2024.8.26, 0.2.3 | MIT, MIT, BSD-3-Clause | build only (macOS, Windows) |
+
+What the built app also holds:
+- **Qt 6 and Qt WebEngine** in the PySide6 wheels: LGPL-3.0 for the Qt libraries, and Qt
+  WebEngine contains Chromium with many third-party licenses of its own. The one-folder build
+  keeps every Qt library a separate, replaceable file, as the LGPL asks of a distributed app; the
+  Chromium notices were *not reviewed*. Review both before any build is given to someone else.
+- **System libraries** that PyInstaller copies next to the app on Linux (GTK 3 for Qt's GTK
+  platform theme, ICU, …): their licenses were *not reviewed*.
+- **The YuNet face detector** (MIT, §3), copied in at build time with its pinned checksum.
+- **No restoration models** (D39): the user puts them into the app's models folder.
+
+The window shows the page of §4.6, served by the app itself; nothing is loaded from the network.
+On Windows the window is Microsoft's WebView2 runtime and on macOS the system's WebKit; neither
+is part of the build.
+
 ## 5. How to update
 
 ```bash
@@ -197,7 +233,14 @@ uv export --no-dev --no-hashes --no-emit-project --extra cuda --format requireme
     | uv run python scripts/license_report.py
 ```
 
-Replace §4.3 with the output, then:
+For the desktop group (§4.7), in its own environment:
+
+```bash
+uv export --no-hashes --no-emit-project --only-group desktop --format requirements.txt \
+    | .venv-desktop/bin/python scripts/license_report.py
+```
+
+Replace §4.3 with the output of the first command, then:
 - re-apply the † corrections;
 - update §4.1 when direct dependencies change;
 - look up every `UNKNOWN` or `not installed` row by hand.

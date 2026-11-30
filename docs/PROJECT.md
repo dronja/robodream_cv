@@ -179,6 +179,9 @@ As of 2026-11-30:
 - **Desktop app** (PR 5.7, PR #50, `1b7e60f`; D45): the same page in a window of its own, for Linux,
   Windows and macOS, photos only. Built and checked on this Linux machine only; Windows and
   macOS are unverified until built there (§9).
+- **Debian package** (PR 5.8, in review; D46): the desktop app, both reference models and a menu
+  entry in one `.deb`, built in an Ubuntu 24.04 container; installs and self-checks on Ubuntu
+  24.04, Debian 13 and Ubuntu 26.04 (§9).
 - **All phases of the plan are done,** and so is every Phase 3 item (the prior-guided model
   without a gain, PR 3.13). What remains is optional: a longer or from-scratch prior-guided
   model (needs confirmation: over 30 min), H.264/H.265 degradations (Phase 2), and the
@@ -221,7 +224,8 @@ robodream_cv/
 │                              # the pipeline config only
 ├── docker/                    # Dockerfile.cpu, Dockerfile.gpu: the service images (PR 5.4)
 ├── desktop/                   # the desktop app's build (D45): facehall-desktop.spec
-│                              # (PyInstaller), launcher.py, icon.png
+│                              # (PyInstaller), launcher.py, icon.png; Dockerfile.deb (the
+│                              # Debian package's build system, D46)
 ├── src/facehall/              # __init__.py (version 0.1.0; ONNX Runtime telemetry off),
 │                              # cli.py (--version, train [--resume], eval, enhance,
 │                              # export onnx, serve, ui)
@@ -280,7 +284,8 @@ robodream_cv/
 │                              # measure_temporal.py (PR 4.5), measure_onnx.py (PR 5.1),
 │                              # compare_backends.py (PR 5.2), smoke_image.py (PR 5.4),
 │                              # benchmark_images.py (PR 5.5),
-│                              # build_desktop.py (the desktop app, D45; stdlib and uv only)
+│                              # build_desktop.py (the desktop app, D45; stdlib and uv only),
+│                              # build_deb.py (its Debian package, D46; stdlib, git, Docker)
 ├── tests/                     # conftest (load_script, synthetic prepared dataset); import, CLI,
 │                              # legacy layout, dependency
 │                              # smoke, license report, provenance, manifest, CelebA preparation,
@@ -289,7 +294,7 @@ robodream_cv/
 │                              # degradation matching, quality gate, losses, spectrum,
 │                              # face detection, inference pipeline, enhance, video, export,
 │                              # restoration backends, REST API (one test each runs with PyTorch
-│                              # imports blocked), web interface, desktop app
+│                              # imports blocked), web interface, desktop app, Debian package
 ├── docs/                      # PROJECT.md, DECISIONS.md, DATA.md, THIRD_PARTY_LICENSES.md,
 │                              # RESULTS.md, MODEL_CARD.md, models.sha256, USAGE.md (user guide)
 └── legacy/                    # read only: FH.ipynb (image outputs removed, D40), FNet_24.keras,
@@ -550,6 +555,7 @@ The authoritative log, with reasons, is [`DECISIONS.md`](DECISIONS.md).
 | D43 | Apparent skin-tone subgroups (amends D10): the ITA of the HR cheeks, a median per person, three groups (above 41°, 10–41°, 10° or below); in the gate's subgroup ID check |
 | D44 | Prior-guided model at ×8 (coarse SR → five landmark heatmaps → fine SR, from the ×8 reference) with a component loss; selected on val by the gate rules; fails the gate on test, the ×8 reference stays |
 | D45 | Desktop app: the page of `facehall ui` in a pywebview window (WebView2, WKWebView, Qt WebEngine on Linux), photos only, ONNX models on the CPU from a models folder of the user, native dialogs through the page's server, PyInstaller; local builds only, Linux checked |
+| D46 | Debian package of the desktop app, built in an Ubuntu 24.04 container (glibc ≥ 2.38: Ubuntu 24.04+, Debian 13), with both reference models in `/opt/facehall-desktop/models` (the user's folder first); for the owner's machines, not published |
 
 ## 8. Licenses — status
 
@@ -570,7 +576,7 @@ The rules and the known-license table are in `CLAUDE.md` §8. The record for eve
 | VGG19 weights for the perceptual loss (torchvision) | Approved and downloaded on 2026-11-25 (PR 3.2). Terms follow the ImageNet training data, *needs verification* (`docs/THIRD_PARTY_LICENSES.md` §3) |
 | facenet weights for the identity loss (facenet-pytorch, VGGFace2) | Approved and downloaded on 2026-11-25 (PR 3.3) with the weight license unknown: the code of facenet-pytorch and of David Sandberg's facenet is MIT, the weights state no license, and the VGGFace2 terms *need verification* (`docs/THIRD_PARTY_LICENSES.md` §3). Not to be distributed without a separate review |
 | InceptionV3 weights for FID/KID (torch-fidelity) | Approved and downloaded (D21). Apache 2.0 per the torch-fidelity source; the ImageNet terms *need verification* (`docs/THIRD_PARTY_LICENSES.md` §3) |
-| Desktop app (D45) | pywebview BSD-3-Clause; PySide6 and Qt LGPL-3.0 (Linux only), with Chromium inside Qt WebEngine, whose notices were *not reviewed*; PyInstaller GPL-2.0-or-later with its bootloader exception. Local builds only (D13): review the LGPL and Chromium terms before giving a build to anyone (`docs/THIRD_PARTY_LICENSES.md` §4.7) |
+| Desktop app (D45) | pywebview BSD-3-Clause; PySide6 and Qt LGPL-3.0 (Linux only), with Chromium inside Qt WebEngine, whose notices were *not reviewed*; PyInstaller GPL-2.0-or-later with its bootloader exception. Local builds only (D13): review the LGPL and Chromium terms before giving a build to anyone (`docs/THIRD_PARTY_LICENSES.md` §4.7). The Debian package (D46) also carries Ubuntu 24.04 libraries (*not reviewed*) and the trained weights (non-commercial): for the owner's machines only |
 | Web interface assets (PR 5.6) | Material Icons: Apache-2.0, checked. The Material Design 3 values are written by hand; the terms of the guidelines *need verification* (`docs/THIRD_PARTY_LICENSES.md` §4.6) |
 | Docker images (PR 5.4) | Local only, not published (D13). The GPU image holds NVIDIA proprietary CUDA libraries, both hold the FFmpeg libraries of the OpenCV wheel, and the Debian packages of the base image are not reviewed (`docs/THIRD_PARTY_LICENSES.md` §4.5). Review before publishing an image |
 | ONNX Runtime telemetry | Its official builds send telemetry to Microsoft by default (`Privacy.md` in the wheel). Turned off in facehall and in the images (PR 5.4) |
@@ -2002,7 +2008,36 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **On another Linux machine:** the build carries some system libraries of the build machine
     (GLib, GnuTLS, ALSA, LCMS, LAME and glibc's `libmvec`), which need glibc 2.43, the version of
     this Ubuntu 26.04. Older systems (Ubuntu 24.04: 2.39) need a build of their own. Measured
-    with `objdump -T` over the folder; not run on another machine yet.
+    with `objdump -T` over the folder; not run on another machine yet. The Debian package
+    (below) is built on Ubuntu 24.04 instead.
+- **The Debian package (PR 5.8, in review).** Decision, layout and reasons in `DECISIONS.md`
+  (D46); the user's guide in `USAGE.md` §7.5.
+  - **Build:** `scripts/build_deb.py` builds the image of `desktop/Dockerfile.deb` (Ubuntu
+    24.04 with the libraries of the window), then, in a container of it as this user, with the
+    sources mounted read only and this machine's uv cache:
+    - `build_desktop.py --check`: the app and its self-check with the models;
+    - the package with `dpkg-deb` (xz, root as owner).
+  - **Depends,** found in the container: libc6 at the newest `GLIBC_` symbol version any file
+    asks for, and the packages of the libraries the app needs but does not carry (`objdump -p`,
+    `ldconfig -p`, `dpkg -S`). Result: `libc6 (>= 2.38), libdrm2, libegl1, libgl1,
+    libwayland-client0, libwayland-cursor0, libwayland-egl1, libxcb-dri3-0, libxcb1`. The first
+    build found one library that nothing provides, `libwayland-server.so.0`, needed only by Qt's
+    Wayland compositor library, which nothing links; the build now leaves that out.
+  - **Contents:** `/opt/facehall-desktop` with the models in `models/` (checked against
+    `docs/models.sha256`), `/usr/bin/facehall-desktop`, the menu entry, the icon, and the
+    copyright notice, `THIRD_PARTY_LICENSES.md`, `MODEL_CARD.md` and the models' checksums in
+    `/usr/share/doc/facehall-desktop`.
+  - **Models:** the app takes a model from the user's models folder first, then from `models/`
+    next to the built app (`facehall.desktop.model_path`).
+  - **Measured** on 2026-11-30, package `0.1.0+git20261130.2a3ea6c`:
+    - 227 MB, 726 MiB installed;
+    - build and the three tests below in 1 min 33 s with the image and the uv cache warm;
+    - `--test`: `apt install` and `--self-check` (offscreen) pass in fresh containers of
+      Ubuntu 24.04, Debian 13 and Ubuntu 26.04;
+    - on Ubuntu 22.04 apt refuses it: `libc6 (>= 2.38) but 2.35-0ubuntu3.18 is to be
+      installed`.
+  - **Not checked:** the window on a real desktop of another machine, and an install with
+    `sudo apt install` on this one.
 
 ## 10. Roadmap and progress
 
@@ -2160,6 +2195,9 @@ hundred images, 1–2 epochs, under 5 min) comes before every full run. Full tra
 - [x] **PR 5.7** `feat(desktop):` the desktop app (D45): the page in a window of its own,
       photos only, native dialogs, `scripts/build_desktop.py` (PyInstaller); built and checked on
       Linux, Windows and macOS unverified (§9)
+- [x] **PR 5.8** `feat(desktop):` a Debian package of the desktop app with both models (D46),
+      built in an Ubuntu 24.04 container (`scripts/build_deb.py`); installs and self-checks on
+      Ubuntu 24.04, Debian 13 and Ubuntu 26.04 (§9)
 - [ ] Gradio demo (not planned: replaced by the web interface, D41)
 
 **Done when** `docker run` + `curl` returns an enhanced image and the latency is documented.
@@ -2308,10 +2346,16 @@ Closed:
   (WebView2, pythonnet) and macOS (WKWebView, pyobjc) code paths and their PyInstaller builds
   have never run. On Linux the native file dialog was used by hand on GNOME (Wayland) only, not
   on other desktops. A new build should be run with `--self-check` first.
-- The Linux build runs only where glibc is at least 2.43 (the build machine's, Ubuntu 26.04),
-  because it carries system libraries of the build machine (§9). Making it run on older systems
-  would need a build on the oldest target, or a build that leaves those libraries to the
-  target's system (untested).
+- The Linux build of this machine runs only where glibc is at least 2.43 (Ubuntu 26.04),
+  because it carries system libraries of the build machine (§9). The Debian package, built on
+  Ubuntu 24.04, needs 2.38; older systems (Ubuntu 22.04, Debian 12) need a build in an older
+  container (untested).
+- The Debian package holds the trained weights (non-commercial research only, D2) and about 120
+  Ubuntu 24.04 libraries whose licenses were not reviewed. It is for the owner's own machines;
+  each copy given to someone else would distribute both (D13, D39, D46).
+- The Debian package was tested in containers only, offscreen; the window, the dialogs and the
+  menu entry have not been used on another machine's desktop. Its Ubuntu 24.04 build image is
+  pinned by tag, not by digest.
 - The Linux build is 727 MB, almost all of it Qt WebEngine (Chromium, 204 MB in one library),
   OpenCV and ONNX Runtime. It drops QML and unused Qt modules by name (D45); a PySide6 update
   that moves a needed piece into one of those names would break the window, which
@@ -2456,6 +2500,9 @@ dist/facehall-desktop/facehall-desktop --self-check    # page, models and detect
 dist/facehall-desktop/facehall-desktop --install-launcher   # the menu entry (Linux), its path
 dist/facehall-desktop/facehall-desktop --remove-launcher    # and away again
 tar -C dist -czf facehall-desktop.tar.gz facehall-desktop   # for another machine (USAGE.md §7.4)
+uv run --no-project scripts/build_deb.py               # dist/facehall-desktop_<version>_amd64.deb (D46)
+uv run --no-project scripts/build_deb.py --test ubuntu:24.04 debian:13 ubuntu:26.04   # + install tests
+sudo apt install ./facehall-desktop_<version>_amd64.deb   # on the other machine
 cp models/x4.onnx models/x8.onnx ~/.local/share/facehall/models/   # the app's models (Linux)
 ```
 

@@ -112,7 +112,9 @@ dist/facehall-desktop/facehall-desktop --install-launcher   # Linux: add it to t
 ```
 
 Built and checked on Linux; the code for Windows and macOS is there, but those builds have not
-been tried ([`docs/USAGE.md`](docs/USAGE.md) §7).
+been tried ([`docs/USAGE.md`](docs/USAGE.md) §7). For other Debian and Ubuntu machines,
+`scripts/build_deb.py` makes a `.deb` with the app and the models, built in a Docker container of
+Ubuntu 24.04 (§7.5).
 
 ### Exporting a model to ONNX
 

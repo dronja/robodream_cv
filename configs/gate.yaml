@@ -5,7 +5,8 @@ protocols: [celeba128_light, celeba128_medium]
 split: test
 psnr_drop: 0.3              # dB of PSNR-Y the candidate may lose
 subgroup_id_drop: 0.01      # ID similarity the candidate may lose in any subgroup
-subgroups: [male, not_male, young, not_young]
+subgroups:                  # metrics.json subsets; the ita_* groups: apparent skin tone (D43)
+  [male, not_male, young, not_young, ita_above_41, ita_10_to_41, ita_10_or_below]
 realworld: wider_real       # artifact check (D26): real-photo KID at most the reference's
 kid_stds: 2.0               # plus this many of its standard deviations
 spectral_peak: 1.0          # periodic-pattern check (D28): largest SR/HR power ratio at high frequencies

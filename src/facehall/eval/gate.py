@@ -6,7 +6,8 @@ synthetic protocols in ``configs/gate.yaml``, from their ``metrics.json`` files
 
 - have a lower LPIPS and a higher ID similarity than the reference (all images);
 - lose at most ``psnr_drop`` dB of PSNR-Y;
-- lose at most ``subgroup_id_drop`` of ID similarity in every subgroup of ``subgroups``;
+- lose at most ``subgroup_id_drop`` of ID similarity in every subgroup of ``subgroups``,
+  including the apparent skin-tone groups (D43);
 - with ``nme_rise`` set, have a landmark error (NME, D42) at most ``nme_rise`` above the
   reference's, and miss at most ``nme_missing`` of the images more than the reference (images
   where no face was found in SR or HR have no NME, so a model that hides faces could otherwise
@@ -68,6 +69,11 @@ def load_metrics(root: Path, protocol: str, split: str, label: str) -> dict[str,
 
 
 def mean(metrics: dict[str, Any], subset: str, metric: str) -> float:
+    if subset not in metrics["subsets"]:
+        raise ValueError(
+            f"{metrics.get('label', 'a model')}: no subset {subset!r} in its metrics.json; "
+            "evaluate it again (skin-tone subsets exist from PR 3.12 on, D43)"
+        )
     return float(metrics["subsets"][subset][metric]["mean"])
 
 

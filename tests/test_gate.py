@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 
 from facehall.config import load_config
+from facehall.eval.config import SkinToneConfig
 from facehall.eval.gate import GateConfig, check, render
+from facehall.eval.skintone import group_names
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 GROUPS = ["male", "not_male"]
@@ -181,6 +183,10 @@ def test_gate_errors(tmp_path: Path) -> None:
         check(config(), tmp_path, 4, "missing")
     with pytest.raises(ValueError, match="no reference"):
         check(config(), tmp_path, 8, "ref")
+    gate = config()
+    gate.subgroups = [*GROUPS, "ita_above_41"]  # evaluated before the skin-tone subsets
+    with pytest.raises(ValueError, match="no subset 'ita_above_41'"):
+        check(gate, tmp_path, 4, "ref")
     write(tmp_path, "other", psnr=25.0, lpips=0.30, ids=0.40)
     path = tmp_path / "light_x4" / "test" / "other" / "metrics.json"
     metrics = json.loads(path.read_text())
@@ -196,6 +202,8 @@ def test_repository_gate_config() -> None:
     assert set(gate.references) == {4, 8}
     assert (gate.realworld, gate.kid_stds, gate.spectral_peak) == ("wider_real", 2.0, 1.0)
     assert (gate.nme_rise, gate.nme_missing) == (0.002, 0.001)
+    tones = group_names(SkinToneConfig().bounds)
+    assert gate.subgroups == ["male", "not_male", "young", "not_young", *tones]
     for protocol in [*gate.protocols, gate.realworld]:
         for scale in gate.references:
             assert (CONFIGS / "eval" / f"{protocol}_x{scale}.yaml").is_file()

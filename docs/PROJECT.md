@@ -67,7 +67,8 @@ As of 2026-11-30:
     `14dbf6e`). Result: a tuned mix for ×8; ×4 keeps `realistic.yaml`.
   - Also merged: PR 2.7 (FNet ×8 re-trained on the tuned mix, PR #17, `f0d0895`). Result: a
     trade-off between clean and heavy inputs, equal on real photos (§9).
-- **Phase 3 (model quality): in progress.**
+- **Phase 3 (model quality): done** on 2026-11-30: every item, the prior-guided model without a
+  gain.
   - Decided: ×8 trains on the tuned mix (D22); quality-gate thresholds (D23, `configs/gate.yaml`).
   - Merged: PR 3.1 (SRResNet-v2, L1 recipe, training resume, quality gate; PR #18,
     `795dbdd`). Result: ×4 passes the gate and becomes the ×4 reference; ×8 fails it on ID
@@ -105,7 +106,7 @@ As of 2026-11-30:
     the ITA of the HR cheeks, and the groups in the gate's subgroup check. Result: against a
     bicubic upscale, both references lose 0.01–0.02 more ID on the darkest group than on the
     lightest. The gap rests on few people (§9).
-  - PR 3.13 (prior-guided model at ×8, D44; in review; branch `feat/prior`): coarse SR,
+  - Merged: PR 3.13 (prior-guided model at ×8, D44; PR #48, `379a9b0`): coarse SR,
     landmark heatmaps, fine SR, with a component loss. Result: it fails the gate on test (ID on
     light equal to the reference's), and the ×8 reference stays. The fine stage barely learns to
     use the prior in 2 epochs from the reference start; a control without the prior gains as
@@ -1464,7 +1465,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **Gate:** the three groups join the subgroup ID check (−0.01 against the reference, D23).
     Replayed on every earlier pair: no verdict changes. The gate does not compare groups with
     each other, so the gap is reported in the model card, not gated.
-- **Prior-guided model at ×8 (PR 3.13, in review).** Design, selection rule, the full tables and
+- **Prior-guided model at ×8 (PR 3.13, done).** Design, selection rule, the full tables and
   reasons in `DECISIONS.md` (D44).
   - **Model** (`facehall.models.prior.PriorSR`, `model: prior`), after FSRNet:
     - coarse: SRResNet-v2, started from the ×8 reference (`train.init_part: coarse`);

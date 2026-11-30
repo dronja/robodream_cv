@@ -410,8 +410,12 @@ With `build_desktop.py --run`, the app's options follow `--`, e.g. `--run -- --d
 
 ### 7.4 On another machine
 
-**Another Linux machine:** copy the built folder and the models; nothing else is needed (no
-PyTorch, uv, GPU or internet).
+**Another Debian or Ubuntu machine:** the Debian package ([§7.5](#75-the-debian-package))
+installs the app, the models and the menu entry in one step, on Ubuntu 24.04 and newer and on
+Debian 13.
+
+**Another Linux machine, without a package:** copy the built folder and the models; nothing
+else is needed (no PyTorch, uv, GPU or internet).
 
 1. **Check glibc** there: `ldd --version`. The build carries some libraries of the build
    machine's system (GLib, GnuTLS, ALSA, …), so it needs a glibc at least as new as the build
@@ -444,6 +448,50 @@ with PyTorch and the reference runs. The Windows and macOS builds have not been 
 are for non-commercial research only, and the license terms of Qt (LGPL) and Chromium for
 giving the app to someone else have not been reviewed (`THIRD_PARTY_LICENSES.md` §4.7). Decide
 that first.
+
+### 7.5 The Debian package
+
+One file with the app, both reference models and the menu entry, for Ubuntu 24.04 and newer and
+Debian 13 (amd64). It is built in a container of Ubuntu 24.04, so that the system libraries it
+carries run there too; the build needs Docker, git and the models of [§3.3](#33-onnx-exports):
+
+```bash
+uv run --no-project scripts/build_deb.py          # dist/facehall-desktop_<version>_amd64.deb
+uv run --no-project scripts/build_deb.py --test ubuntu:24.04 debian:13 ubuntu:26.04
+```
+
+- The first build pulls `ubuntu:24.04` and installs the window's libraries into an image
+  (`facehall-desktop-deb:ubuntu24.04`); it uses this machine's uv cache for the Python packages.
+- The app is built and self-checked in the container, as this user, with the sources mounted
+  read only; the models must be the reference ones of `docs/models.sha256`.
+- The version is facehall's, the commit date and the commit (`0.1.0+git20261130.741f787`),
+  with `.dirty` when the tracked files have changes.
+- `--test IMAGE…` installs the package with apt in a fresh container of each image and runs the
+  app's `--self-check` there; `--deb FILE` tests a package already built.
+
+**Install** on the other machine (apt installs the few system libraries it needs, see below):
+
+```bash
+sudo apt install ./facehall-desktop_<version>_amd64.deb
+facehall-desktop --self-check     # optional: the page, the models, the detector
+```
+
+Then start *facehall* from the applications menu, or `facehall-desktop` in a terminal.
+Remove it with `sudo apt remove facehall-desktop`; the user's settings and models folder stay.
+
+**What it installs:**
+
+| Path | What |
+|---|---|
+| `/opt/facehall-desktop/` | the app, and the models in `models/` |
+| `/usr/bin/facehall-desktop` | a link to the app |
+| `/usr/share/applications/facehall-desktop.desktop`, `/usr/share/icons/hicolor/512x512/apps/facehall-desktop.png` | the menu entry and its icon |
+| `/usr/share/doc/facehall-desktop/` | the copyright notice, the third-party licenses, the model card, the models' checksums |
+
+- **Models:** a model in the user's models folder ([§7.2](#72-give-it-the-models)) is used
+  instead of the package's, so a newer export can be tried without rebuilding the package.
+- **Not for publishing:** the package holds the trained weights, which are for non-commercial
+  research only. It is meant for your own machines (D13, D39).
 
 ## 8. Reading the marks
 

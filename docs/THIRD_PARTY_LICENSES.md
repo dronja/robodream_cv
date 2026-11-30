@@ -217,10 +217,23 @@ What the built app also holds:
   WebEngine contains Chromium with many third-party licenses of its own. The one-folder build
   keeps every Qt library a separate, replaceable file, as the LGPL asks of a distributed app; the
   Chromium notices were *not reviewed*. Review both before any build is given to someone else.
-- **System libraries** that PyInstaller copies next to the app on Linux (GTK 3 for Qt's GTK
-  platform theme, ICU, …): their licenses were *not reviewed*.
+- **System libraries** that PyInstaller copies next to the app on Linux, about 120, from the
+  system it builds on (GTK 3 for Qt's GTK platform theme and dialogs, NSS, X11 and xcb,
+  PulseAudio, GnuTLS, …): their licenses were *not reviewed*.
 - **The YuNet face detector** (MIT, §3), copied in at build time with its pinned checksum.
-- **No restoration models** (D39): the user puts them into the app's models folder.
+- **No restoration models** in the app folder (D39): the user puts them into the app's models
+  folder.
+
+**The Debian package** (D46, `scripts/build_deb.py`) is built in a container and holds more:
+
+| Component | Version | License | Notes |
+|---|---|---|---|
+| Build image `ubuntu:24.04` | Ubuntu 24.04 | the Ubuntu packages carry their own licenses, *not reviewed* | Build only. The system libraries copied into the app come from its packages, not from this machine's Ubuntu 26.04 |
+| uv | 0.13.5 (`ghcr.io/astral-sh/uv`) | MIT OR Apache-2.0 | Build only, as in §4.5 |
+| The reference models `x4.onnx`, `x8.onnx` | `facehall-x4` and `facehall-x8` 0.1.0 | facehall's own weights, trained on CelebA: non-commercial research only (§2, D2); the facenet weights of the identity loss have no stated license (§3) | In `/opt/facehall-desktop/models`. The package is for the owner's own machines (D13, D39) and is not published |
+
+The package's `copyright` file states these terms, and `/usr/share/doc/facehall-desktop/`
+holds this file and `MODEL_CARD.md`.
 
 The window shows the page of §4.6, served by the app itself; nothing is loaded from the network.
 On Windows the window is Microsoft's WebView2 runtime and on macOS the system's WebKit; neither

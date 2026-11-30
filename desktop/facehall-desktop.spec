@@ -70,6 +70,7 @@ UNUSED_QT = (
     "QuickTest", "Labs", "Charts", "DataVisualization", "Graphs", "Pdf", "Multimedia",
     "Location", "SpatialAudio", "TextToSpeech", "VirtualKeyboard", "Scxml", "StateMachine",
     "ShaderTools", "Sensors", "RemoteObjects", "Bluetooth", "Nfc", "SerialPort", "Lottie",
+    "WaylandCompositor",  # the server side of Wayland; nothing links it, it needs libwayland-server
     # plugins that need the modules above
     "libqpdf", "qtvirtualkeyboard", "qtposition_nmea",
 )

@@ -7,7 +7,7 @@ thread of this process, with a session key in the address. The differences from 
 - photos only: videos are not listed, not taken from folders and not offered;
 - the restoration models are ONNX files run by ONNX Runtime on the CPU, without PyTorch (D34):
   ``x4.onnx`` and ``x8.onnx`` in the models folder of the user (``models_dir``), or in
-  ``$FACEHALL_MODELS``;
+  ``$FACEHALL_MODELS``, else in ``models/`` next to the built app (the Debian package, D46);
 - the YuNet face detector comes with the built app, or from the same models folder;
 - native file and folder dialogs, which the page asks its server for (``chooser``);
 - a fixed port (``ui.desktop_port``), so the window's origin, and the settings the page keeps
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import locale
 import logging
 import os
@@ -104,6 +105,25 @@ def models_dir() -> Path:
     return Path(found).expanduser() if found else data_dir() / "models"
 
 
+def app_models_dir() -> Path | None:
+    """``models/`` next to the built app's executable (the Debian package puts the reference
+    models there, D46), or None when running from the source."""
+    if bundle_dir() is None:
+        return None
+    return Path(sys.executable).resolve().parent / "models"
+
+
+def model_path(scale: int) -> Path:
+    """The ONNX model of ``scale``: the user's models folder first, so that a model there
+    replaces the app's own; else the app's; else the user's path, which the page names."""
+    name = f"x{scale}.onnx"
+    user = models_dir() / name
+    app = app_models_dir()
+    if not user.is_file() and app is not None and (app / name).is_file():
+        return app / name
+    return user
+
+
 def bundle_dir() -> Path | None:
     """The files of a PyInstaller build, or None when running from the source."""
     found = getattr(sys, "_MEIPASS", None)
@@ -141,12 +161,11 @@ def detector_weights() -> Path | None:
 
 
 def overrides() -> list[str]:
-    """Config overrides of the app: ONNX models from ``models_dir``, the detector weights."""
-    folder = models_dir()
+    """Config overrides of the app: the ONNX models (``model_path``), the detector weights."""
     found = [
         "models.backend=onnx",
-        f"models.onnx_x4={(folder / 'x4.onnx').as_posix()}",
-        f"models.onnx_x8={(folder / 'x8.onnx').as_posix()}",
+        f"models.onnx_x4={model_path(4).as_posix()}",
+        f"models.onnx_x8={model_path(8).as_posix()}",
     ]
     weights = detector_weights()
     if weights is not None:
@@ -416,7 +435,11 @@ def run_desktop(
     pipeline = pipeline or default_pipeline()
     config: PipelineConfig = load_config(pipeline, PipelineConfig, [*overrides(), *extra])
     batches, settings = prepare(config, pipeline, "cpu", videos=False, desktop=True)
-    logger.info("facehall %s, models in %s", __version__, models_dir())
+    # a missing model belongs in the user's folder, even when the other one is the app's
+    settings = dataclasses.replace(settings, models_folder=models_dir())
+    logger.info(
+        "facehall %s, models: %s", __version__, ", ".join(str(model_path(s)) for s in (4, 8))
+    )
     token = secrets.token_urlsafe(24)
     host = "127.0.0.1"
     sock = bind(host, config.ui.desktop_port)

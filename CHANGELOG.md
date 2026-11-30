@@ -27,6 +27,12 @@ change the command line, the API and the model contract. Model versions and thei
   the cheeks of each HR crop, a median per person, and three groups (ITA above 41°, 10° to 41°,
   10° or below) as subsets of every synthetic evaluation (`metrics.skin_tone`). A coarse,
   relative estimate from photos, not a skin type.
+- **Prior-guided model** for training (`model: prior`, `configs/train/prior_x8.yaml`, D44), after
+  FSRNet: a coarse SR, five landmark heatmaps from it, and a fine SR that corrects the coarse
+  one. New loss weights `coarse`, `heatmap` and `component` (L1 inside the eye and mouth boxes),
+  `train.prior`, and `train.init_part: coarse` to start the coarse stage from a checkpoint.
+  Training samples now carry their five landmarks (`landmarks`). At ×8 it did not beat the
+  reference, which stays; the inference models do not change.
 
 ### Changed
 

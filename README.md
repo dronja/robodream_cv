@@ -311,8 +311,9 @@ baselines (`docs/RESULTS.md`), and the SRGAN result most likely came from its tr
 
 ## 📌 Plans
 
-- A prior-guided model (coarse SR → facial landmarks or parsing → fine SR, as in FSRNet), for
-  better identity at ×8.
+- A prior-guided model (coarse SR → facial landmarks → fine SR, as in FSRNet) trained longer or
+  from scratch, for better identity at ×8. A short fine-tuning from the current ×8 model did
+  not help (`docs/DECISIONS.md`, D44).
 - Faster face detection, which takes most of the time of a larger photo.
 
 ---

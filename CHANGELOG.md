@@ -27,6 +27,11 @@ change the command line, the API and the model contract. Model versions and thei
   the path of the machine it runs on. Checked on Linux only.
 - `facehall.ui`: a photos-only mode, `POST /api/choose` for native dialogs, `prepare()`, and
   `ui.desktop_port` (8101). `facehall ui` itself is unchanged.
+- **Debian package of the desktop app** (D46): `scripts/build_deb.py` builds it in an Ubuntu
+  24.04 container, with both reference models, a menu entry and the license notices; it installs
+  with apt on Ubuntu 24.04 and newer and on Debian 13 (`--test` checks that in containers).
+  The desktop app now also finds its models in `models/` next to the built app, after the
+  user's models folder. Built locally, for the owner's machines; not published.
 - **Landmark error (NME)** in `facehall eval` (D42): the YuNet detector finds five landmarks in
   the output and in the original, and their mean distance over the eye distance is reported per
   image and per subset. Images without a face found are counted, not scored. The eight

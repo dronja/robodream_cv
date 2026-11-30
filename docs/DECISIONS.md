@@ -3001,3 +3001,67 @@ documentation; the form is a default taken without a separate question):
   `Exec` back to exactly that executable, and the copy passes `--self-check`.
 - Installed on this machine: GNOME lists "facehall" with its icon. Whether GNOME groups the
   open window under that icon was not checked.
+
+### D46 — A Debian package of the desktop app, with its models
+**Decision** (the user, 2026-11-30: "pack everything into a .deb for other Linux machines"; asked,
+the user chose a package for older systems too, built in an Ubuntu 24.04 container, and the
+models inside it; the rest are defaults taken without a separate question):
+- **Build system:** a container of `ubuntu:24.04` (`desktop/Dockerfile.deb`) with the libraries
+  the window links against (GTK 3, NSS, ALSA, PulseAudio, X11 and xcb, EGL, Wayland, …) and uv
+  0.13.5. `scripts/build_deb.py` builds the image and runs the build in it as this user, with
+  the sources mounted read only (copied inside, without environments, outputs, runs or data),
+  this machine's uv cache, the models and YuNet. The image holds none of them.
+- **The build in the container:** `build_desktop.py --check` (the D45 build and its self-check
+  with the models), then the package with `dpkg-deb --root-owner-group -Zxz`.
+- **Name and version:** `facehall-desktop`, amd64, version
+  `<facehall version>+git<commit date>.<commit>` (`0.1.0+git20261130.2a3ea6c`), with `.dirty`
+  when tracked files have changes. Maintainer: the repository's git author.
+- **Depends,** found where the app was built: libc6 at the newest `GLIBC_` symbol version of
+  any file, and the packages (`dpkg -S`) of the libraries the files need (`objdump -p`) but the
+  app does not carry. The build prints the libraries that nothing provides.
+- **Layout:**
+  - `/opt/facehall-desktop/`: the app folder unchanged, plus `models/x4.onnx` and
+    `models/x8.onnx`, which must match `docs/models.sha256`;
+  - `/usr/bin/facehall-desktop`, a link;
+  - `/usr/share/applications/facehall-desktop.desktop` and the icon in the `hicolor` theme,
+    with the desktop file name of the app's own `--install-launcher`, so that a user's launcher
+    replaces the package's instead of adding a second entry;
+  - `/usr/share/doc/facehall-desktop/`: `copyright` (facehall Apache-2.0, the bundled software,
+    the models' non-commercial terms, local use, the plausible-reconstruction notice),
+    `THIRD_PARTY_LICENSES.md`, `MODEL_CARD.md` and `models.sha256`.
+  - No maintainer scripts: the menu and icon caches are updated by the triggers of
+    desktop-file-utils and hicolor-icon-theme where installed.
+- **Models in the app:** the app takes `x{scale}.onnx` from the user's models folder (or
+  `$FACEHALL_MODELS`) first, then from `models/` next to the built app's executable (links
+  resolved). A missing model is still asked for in the user's folder.
+- **The Wayland compositor library** of Qt is left out of the build: nothing links it, and it
+  needs `libwayland-server`, which the first package build found nowhere.
+- **Not published:** the package is built locally into `dist/` (gitignored) and holds the
+  trained weights; it is for the owner's own machines (D13, D39).
+
+**Why:**
+- **Ubuntu 24.04:** PyInstaller copies about 120 system libraries from the system it runs on, and
+  they set the oldest glibc the app runs with: 2.43 when built on this Ubuntu 26.04. Built on
+  24.04, the package needs 2.38 (Ubuntu 24.04 and newer, Debian 13). Qt's wheels need glibc
+  2.34 (`manylinux_2_34`), so Ubuntu 22.04 would be the floor of this approach, at more risk.
+- **Depends from the files:** they are the libraries PyInstaller does not copy by design (glibc,
+  GL and EGL, xcb, Wayland's client libraries, DRM), which must match the target's drivers and
+  display server; reading them from the files keeps the list right when the build changes.
+- **Models inside:** the user's choice; the app works right after `apt install`. The user's
+  folder first keeps a newer export usable without a new package.
+- **A container as this user:** the build writes nothing as root into the shared uv cache or
+  the output folder.
+
+**Checked** (2026-11-30, `0.1.0+git20261130.2a3ea6c`):
+- `--test ubuntu:24.04 debian:13 ubuntu:26.04`: in a fresh container of each, `apt install` of
+  the package pulls its dependencies, and `facehall-desktop --self-check` (offscreen, from
+  `/usr/bin`, with the package's models and YuNet) passes;
+- Ubuntu 22.04: apt refuses it (`libc6 (>= 2.38) but 2.35-0ubuntu3.18 is to be installed`);
+- 227 MB, 726 MiB installed; build and the three tests in 1 min 33 s with the image and the uv
+  cache warm;
+- 9 tests (`tests/test_deb.py`): the version order, the menu entry (`desktop-file-validate`),
+  the control file, the model check, the parsing of `objdump` and `ldconfig`, the tree and a
+  `dpkg-deb` build of a small app, and the model lookup next to the app, also through a link.
+
+**Not checked:** the window, the dialogs and the menu entry on another machine's desktop, and
+`sudo apt install` on this machine.

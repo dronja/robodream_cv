@@ -2963,3 +2963,41 @@ models, on GNOME Shell 50.1 (Wayland). The system file dialog opened from the pa
 photos, 4 photos were enhanced at ×8, the viewer compared them and the window closed without
 errors; the user found nothing wrong. This settles the second "not checked" point above for
 GNOME; the Windows and macOS builds stay unverified.
+
+### The desktop app's launcher and other machines (2026-11-30)
+**Decision** (the user asked for a launcher without paths and for the other-machine steps in the
+documentation; the form is a default taken without a separate question):
+- **The built app writes its own launcher:** `facehall-desktop --install-launcher` writes
+  `~/.local/share/applications/facehall-desktop.desktop` with the absolute path of the running
+  executable, and copies the icon to `~/.local/share/icons/hicolor/512x512/apps/`
+  (`Icon=facehall-desktop`, a theme name). `--remove-launcher` deletes both. Linux only; only
+  the built app (running from the source has no folder to point at).
+- **The build writes no launcher.** The one it wrote held the paths of the build machine.
+- **Exec:** quoted and escaped as the Desktop Entry Specification asks (`"`, `` ` ``, `$` and
+  `\` escaped inside the quotes, backslashes doubled again for the string value, `%` as `%%`);
+  paths with line breaks or tabs are refused.
+- **`TryExec`** with the same path: when the folder is moved or deleted, the desktop hides the
+  entry instead of offering one that fails; installing again from the new place restores it.
+- **The window's name:** `QGuiApplication.setDesktopFileName("facehall-desktop")` before Qt
+  starts, and `StartupWMClass=facehall-desktop`, so that the desktop shows the window under the
+  launcher's icon; the window also gets the icon (`webview.start(icon=…)`, Qt and GTK).
+- **Other machines:** documented in `USAGE.md` §7.4. The Linux build needs a glibc at least as
+  new as the build machine's (2.43 here), because PyInstaller copies some system libraries
+  (GLib, GnuTLS, ALSA, LCMS, LAME, `libmvec`) into the folder. Not changed now: an older target
+  builds its own copy.
+
+**Why:**
+- A `.desktop` file cannot name its program relative to itself in a portable way (`Exec` needs
+  an absolute path or a program on `PATH`), so the only launcher that works wherever the folder
+  lands is one written there.
+- An installer script in the folder would do the same in shell, untested; the app's own option
+  shares the tested code.
+
+**Checked:**
+- 9 new test cases in `tests/test_desktop.py` (31 in all; the build script's launcher test is
+  gone): the quoting, `desktop-file-validate` on an entry with a
+  quote and a `$` in the path, install and remove, Linux and built app only, the window icon.
+- A copy of the build in a folder whose path has a space and a `$`: valid entry, GLib parses
+  `Exec` back to exactly that executable, and the copy passes `--self-check`.
+- Installed on this machine: GNOME lists "facehall" with its icon. Whether GNOME groups the
+  open window under that icon was not checked.

@@ -16,7 +16,9 @@ Steps:
 3. PyInstaller with ``desktop/facehall-desktop.spec``: ``dist/facehall-desktop/`` (on macOS also
    ``dist/facehall.app``). The restoration models are not built in (D39); the app looks for
    ``x4.onnx`` and ``x8.onnx`` in its models folder (``docs/USAGE.md``).
-4. On Linux, a launcher file ``facehall-desktop.desktop`` next to the executable.
+
+On Linux, ``facehall-desktop --install-launcher`` then adds the app, wherever its folder is, to
+the applications menu; the build itself writes no paths of this machine into the folder.
 
 Builds are local only (D13): nothing is uploaded or published.
 """
@@ -51,20 +53,6 @@ def executable(dist: Path = DIST) -> Path:
     """The built app's executable."""
     suffix = ".exe" if sys.platform == "win32" else ""
     return dist / NAME / f"{NAME}{suffix}"
-
-
-def launcher_entry(app: Path, icon: Path) -> str:
-    """A freedesktop launcher (``.desktop``) for the built app on Linux."""
-    return (
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=facehall\n"
-        "Comment=Restore small faces in photos (AI-enhanced, a plausible reconstruction)\n"
-        f'Exec="{app}"\n'
-        f"Icon={icon}\n"
-        "Terminal=false\n"
-        "Categories=Graphics;Photography;\n"
-    )
 
 
 def run(command: Sequence[str | Path], *, cwd: Path, env: dict[str, str]) -> None:
@@ -110,12 +98,7 @@ def build(weights: Path) -> Path:
     env = dict(source_env(), FACEHALL_DESKTOP_YUNET=str(weights))
     command: list[str | Path] = [env_python(), "-m", "PyInstaller", SPEC, "--noconfirm"]
     run([*command, "--clean", "--distpath", DIST, "--workpath", WORK], cwd=ROOT, env=env)
-    app = executable()
-    if sys.platform.startswith("linux"):
-        entry = DIST / NAME / f"{NAME}.desktop"
-        icon = DIST / NAME / "_internal" / "icon.png"
-        entry.write_text(launcher_entry(app, icon if icon.is_file() else app), encoding="utf-8")
-    return app
+    return executable()
 
 
 def check(app: Path) -> int:
@@ -154,6 +137,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"built {app} ({size(app.parent) / 1e6:.0f} MB in {app.parent})")
     if sys.platform == "darwin":
         print(f"and {DIST / 'facehall.app'}")
+    if sys.platform.startswith("linux"):
+        print(f"to add it to the applications menu: {app} --install-launcher")
     return check(app) if args.check else 0
 
 

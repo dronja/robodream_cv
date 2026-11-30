@@ -1978,7 +1978,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
     - `UiConfig.desktop_port`.
   - **Build:** `scripts/build_desktop.py` syncs the `desktop` group into `.venv-desktop` and runs
     PyInstaller (`desktop/facehall-desktop.spec`). The result is `dist/facehall-desktop/`, one
-    folder, with a `.desktop` launcher on Linux.
+    folder, without paths of the build machine in it.
     - It takes about 12 s here after the first sync; the sync downloads about 1.1 GB once.
     - Size on Linux: 727 MB on disk, after dropping QML, unused Qt modules and other
       translations (889 MB before).
@@ -1990,6 +1990,19 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
     system file dialog opened from the page and chose the photos; 4 photos at ×8 were enhanced
     and written; the viewer compared them; the window closed without errors. The user found
     nothing wrong.
+  - **Menu launcher (Linux):** the built app writes it itself, `--install-launcher` (and
+    `--remove-launcher`), with the path of its folder on the machine that runs it: a `.desktop`
+    file in `~/.local/share/applications/` and the icon in the user's `hicolor` theme. The
+    window gets the same name (`QGuiApplication.setDesktopFileName`, `StartupWMClass`), and
+    `TryExec` hides the entry once the folder is moved. Checked on 2026-11-30:
+    - a copy of the build in a folder whose path has a space and a `$`: `desktop-file-validate`
+      passes, GLib parses `Exec` back to exactly that path, and the copy passes `--self-check`,
+      so the folder can be moved;
+    - installed on this machine: GNOME lists "facehall" with its icon.
+  - **On another Linux machine:** the build carries some system libraries of the build machine
+    (GLib, GnuTLS, ALSA, LCMS, LAME and glibc's `libmvec`), which need glibc 2.43, the version of
+    this Ubuntu 26.04. Older systems (Ubuntu 24.04: 2.39) need a build of their own. Measured
+    with `objdump -T` over the folder; not run on another machine yet.
 
 ## 10. Roadmap and progress
 
@@ -2295,6 +2308,10 @@ Closed:
   (WebView2, pythonnet) and macOS (WKWebView, pyobjc) code paths and their PyInstaller builds
   have never run. On Linux the native file dialog was used by hand on GNOME (Wayland) only, not
   on other desktops. A new build should be run with `--self-check` first.
+- The Linux build runs only where glibc is at least 2.43 (the build machine's, Ubuntu 26.04),
+  because it carries system libraries of the build machine (§9). Making it run on older systems
+  would need a build on the oldest target, or a build that leaves those libraries to the
+  target's system (untested).
 - The Linux build is 727 MB, almost all of it Qt WebEngine (Chromium, 204 MB in one library),
   OpenCV and ONNX Runtime. It drops QML and unused Qt modules by name (D45); a PySide6 update
   that moves a needed piece into one of those names would break the window, which
@@ -2436,6 +2453,9 @@ uv run --no-project scripts/build_desktop.py --run     # run from src/, without 
 uv run --no-project scripts/build_desktop.py --run -- --debug   # with the window's web inspector
 dist/facehall-desktop/facehall-desktop                 # the built app (Linux)
 dist/facehall-desktop/facehall-desktop --self-check    # page, models and detector, then quit
+dist/facehall-desktop/facehall-desktop --install-launcher   # the menu entry (Linux), its path
+dist/facehall-desktop/facehall-desktop --remove-launcher    # and away again
+tar -C dist -czf facehall-desktop.tar.gz facehall-desktop   # for another machine (USAGE.md §7.4)
 cp models/x4.onnx models/x8.onnx ~/.local/share/facehall/models/   # the app's models (Linux)
 ```
 

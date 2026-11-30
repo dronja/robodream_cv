@@ -338,8 +338,12 @@ uv run --no-project scripts/build_desktop.py --run     # runs the app from the s
 - The result is the folder `dist/facehall-desktop/` with the program `facehall-desktop`
   (`facehall-desktop.exe` on Windows; on macOS also `dist/facehall.app`). It is about 730 MB on
   Linux, most of it the window's web engine. Keep the folder together; copy or move it whole.
-- On Linux, `facehall-desktop.desktop` in that folder is a launcher: copy it to
-  `~/.local/share/applications/` to find facehall in the desktop's menu.
+- **Menu launcher (Linux):** `dist/facehall-desktop/facehall-desktop --install-launcher` adds
+  facehall to the desktop's applications menu, with the path of the folder where it is now
+  (in `~/.local/share/applications/` and the icon in `~/.local/share/icons/`).
+  `--remove-launcher` takes it out. The folder itself holds no path of the machine it was built
+  on, so the launcher is made on the machine that runs the app. After moving the folder, the
+  menu entry disappears: run `--install-launcher` again from the new place.
 - The YuNet face detector is built in: from `FACEHALL_WEIGHTS` ([§3.1](#31-the-face-detector)),
   or downloaded and checked against its pinned sha256. `--yunet FILE` names another copy.
 - The window: Qt WebEngine on Linux (in the build), Microsoft Edge WebView2 on Windows, which
@@ -397,11 +401,49 @@ with these differences:
 |---|---|
 | `--self-check` | open the window, check the page, every model and the detector, then close; exit code 0 if everything works. Run it first on a new machine |
 | `--set KEY=VALUE`, `--pipeline FILE` | the pipeline config and changes to it ([§11](#11-configuration)) |
+| `--install-launcher`, `--remove-launcher` | Linux: add the app, where it is now, to the applications menu, or take it out ([§7.1](#71-build-it)) |
 | `--gui NAME` | pywebview's window backend (`qt` on Linux by default) |
 | `--debug` | with the window's web inspector |
 | `--version` | the version |
 
 With `build_desktop.py --run`, the app's options follow `--`, e.g. `--run -- --debug`.
+
+### 7.4 On another machine
+
+**Another Linux machine:** copy the built folder and the models; nothing else is needed (no
+PyTorch, uv, GPU or internet).
+
+1. **Check glibc** there: `ldd --version`. The build carries some libraries of the build
+   machine's system (GLib, GnuTLS, ALSA, …), so it needs a glibc at least as new as the build
+   machine's: **2.43** for a build made on Ubuntu 26.04. On an older system, such as Ubuntu
+   24.04 (glibc 2.39), build the app there instead ([§7.1](#71-build-it)).
+2. **Pack and copy** the folder with `tar`, which keeps its symbolic links (a copy through a
+   FAT or exFAT stick does not), together with the models:
+
+   ```bash
+   tar -C dist -czf facehall-desktop.tar.gz facehall-desktop
+   scp facehall-desktop.tar.gz models/x4.onnx models/x8.onnx user@host:
+   ```
+
+3. **There:**
+
+   ```bash
+   tar -xzf facehall-desktop.tar.gz
+   mkdir -p ~/.local/share/facehall/models && mv x4.onnx x8.onnx ~/.local/share/facehall/models/
+   facehall-desktop/facehall-desktop --self-check        # the page, the models, the detector
+   facehall-desktop/facehall-desktop --install-launcher  # the menu entry, optional
+   ```
+
+**Windows, macOS or an older Linux:** build the app on that machine ([§7.1](#71-build-it)):
+install uv and git, clone the repository, run `build_desktop.py --check`, which downloads about
+1.1 GB and the YuNet detector, then copy `x4.onnx` and `x8.onnx` into the models folder of
+[§7.2](#72-give-it-the-models). Exporting the models there instead needs the full environment
+with PyTorch and the reference runs. The Windows and macOS builds have not been tried yet.
+
+**Someone else's machine:** the builds and the models are for local use (D13, D39). The models
+are for non-commercial research only, and the license terms of Qt (LGPL) and Chromium for
+giving the app to someone else have not been reviewed (`THIRD_PARTY_LICENSES.md` §4.7). Decide
+that first.
 
 ## 8. Reading the marks
 
@@ -593,4 +635,6 @@ Environment variables:
 | Desktop app: a scale is greyed out | No `x4.onnx` / `x8.onnx` in its models folder: [§7.2](#72-give-it-the-models), then start it again |
 | Desktop app: the window stays empty or does not open | Run `facehall-desktop --self-check` from a terminal and read its log; on Windows install the WebView2 Runtime |
 | Desktop app: the settings are gone | Another program held port 8101 at that start ([§7.3](#73-use-it)) |
+| Desktop app: an error that `GLIBC_2.43` (or another `GLIBC_` version) is not found | The system is older than the build machine: build the app on it ([§7.4](#74-on-another-machine)) |
+| Desktop app: the menu entry disappeared | The app's folder was moved or deleted: run `--install-launcher` from where it is now |
 | `build_desktop.py`: `uv was not found` | Install uv ([§1](#1-what-you-need)) |

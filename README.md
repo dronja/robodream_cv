@@ -108,6 +108,7 @@ is built locally with PyInstaller and takes the ONNX models from its models fold
 
 ```bash
 uv run --no-project scripts/build_desktop.py --check   # dist/facehall-desktop/, then a self-check
+dist/facehall-desktop/facehall-desktop --install-launcher   # Linux: add it to the menu
 ```
 
 Built and checked on Linux; the code for Windows and macOS is there, but those builds have not

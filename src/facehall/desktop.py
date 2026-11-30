@@ -12,7 +12,9 @@ thread of this process, with a session key in the address. The differences from 
 - native file and folder dialogs, which the page asks its server for (``chooser``);
 - a fixed port (``ui.desktop_port``), so the window's origin, and the settings the page keeps
   in its storage, stay the same between starts; a free port if it is taken;
-- closing the window during a run asks first, then cancels the run.
+- closing the window during a run asks first, then cancels the run;
+- on Linux the built app writes its own menu launcher (``--install-launcher``), with the paths
+  of the machine it runs on.
 
 Run it with ``python -m facehall.desktop`` in an environment with the ``desktop`` dependency
 group, or build it with ``scripts/build_desktop.py`` (PyInstaller, local builds only).
@@ -25,7 +27,9 @@ import contextlib
 import locale
 import logging
 import os
+import re
 import secrets
+import shutil
 import socket
 import sys
 import threading
@@ -47,6 +51,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger("facehall.desktop")
 
 NAME = "facehall"
+# The launcher's file and icon name on Linux: the executable's name, given to Qt as the desktop
+# file name, so that the desktop matches the window (Wayland app id, X11 class) with the launcher.
+LAUNCHER = "facehall-desktop"
 WINDOW_SIZE = (1280, 880)  # px; the page is responsive down to a phone's width
 MIN_SIZE = (420, 560)
 PHOTO_PATTERNS = ("png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff")  # enhance.INPUT_SUFFIXES
@@ -74,6 +81,11 @@ TEXTS = {
 # --- places ---------------------------------------------------------------------------------
 
 
+def data_home() -> Path:
+    """The user's data folder of the freedesktop specifications (Linux)."""
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+
+
 def data_dir() -> Path:
     """The app's folder of the user: models, the window's storage and the log."""
     home = Path.home()
@@ -82,7 +94,7 @@ def data_dir() -> Path:
     elif sys.platform == "darwin":
         base = home / "Library" / "Application Support"
     else:
-        base = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+        base = data_home()
     return base / NAME
 
 
@@ -96,6 +108,13 @@ def bundle_dir() -> Path | None:
     """The files of a PyInstaller build, or None when running from the source."""
     found = getattr(sys, "_MEIPASS", None)
     return Path(found) if getattr(sys, "frozen", False) and found else None
+
+
+def app_icon() -> Path | None:
+    """The app's icon: built in, or the repository's when running from the source."""
+    bundle = bundle_dir()
+    found = bundle / "icon.png" if bundle is not None else Path("desktop/icon.png")
+    return found if found.is_file() else None
 
 
 def default_pipeline() -> Path:
@@ -294,6 +313,70 @@ def self_check(window: Any, base: str, token: str, batches: Batches, settings: S
     return not problems
 
 
+# --- the Linux launcher ----------------------------------------------------------------------
+
+
+def launcher_files() -> tuple[Path, Path]:
+    """The launcher and its icon in the user's menu and icon theme (Linux)."""
+    home = data_home()
+    return (
+        home / "applications" / f"{LAUNCHER}.desktop",
+        home / "icons" / "hicolor" / "512x512" / "apps" / f"{LAUNCHER}.png",
+    )
+
+
+def exec_value(path: Path) -> str:
+    """``path`` as the program of an ``Exec`` key: quoted and escaped as the Desktop Entry
+    Specification asks (quoting, then the escapes of a string value; ``%`` as ``%%``)."""
+    text = str(path)
+    if any(c in text for c in "\n\r\t"):
+        raise ValueError(f"{text!r}: a launcher cannot name a path with line breaks or tabs")
+    quoted = '"' + re.sub(r'([`"$\\])', r"\\\1", text) + '"'
+    return quoted.replace("\\", "\\\\").replace("%", "%%")
+
+
+def launcher_entry(executable: Path) -> str:
+    """The ``.desktop`` file of the app at ``executable``. ``TryExec`` hides the launcher once
+    the app's folder is moved or deleted."""
+    program = str(executable).replace("\\", "\\\\")  # a string value's escape
+    return (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Version=1.5\n"
+        f"Name={NAME}\n"
+        "Comment=Restore small faces in photos (AI-enhanced: a plausible reconstruction)\n"
+        f"TryExec={program}\n"
+        f"Exec={exec_value(executable)}\n"
+        f"Icon={LAUNCHER}\n"
+        "Terminal=false\n"
+        "Categories=Graphics;Photography;\n"
+        f"StartupWMClass={LAUNCHER}\n"
+    )
+
+
+def install_launcher() -> list[Path]:
+    """Add the built app, where it is now, to the user's applications menu (Linux)."""
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("the launcher is for Linux; on macOS use facehall.app")
+    bundle = bundle_dir()
+    if bundle is None:
+        raise RuntimeError("only the built app writes its launcher (scripts/build_desktop.py)")
+    entry, icon = launcher_files()
+    for path in (entry, icon):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(bundle / "icon.png", icon)
+    entry.write_text(launcher_entry(Path(sys.executable).resolve()), encoding="utf-8")
+    return [entry, icon]
+
+
+def remove_launcher() -> list[Path]:
+    """Remove the launcher and its icon; returns the files removed."""
+    removed = [path for path in launcher_files() if path.is_file()]
+    for path in removed:
+        path.unlink()
+    return removed
+
+
 def setup_logging() -> None:
     """Log to stderr, or to ``<data_dir>/desktop.log`` where a windowed app has none."""
     handler: logging.Handler
@@ -359,6 +442,12 @@ def run_desktop(
     storage.mkdir(parents=True, exist_ok=True)
     if gui is None and sys.platform.startswith("linux"):
         gui = "qt"  # the environment has PySide6, not PyGObject (pyproject.toml, D45)
+    if gui == "qt":
+        with contextlib.suppress(ImportError):  # before pywebview creates the Qt application
+            from qtpy.QtGui import QGuiApplication
+
+            QGuiApplication.setDesktopFileName(LAUNCHER)
+    icon = app_icon()
     passed: list[bool] = []
     webview.start(
         (lambda: passed.append(self_check(window, base, token, batches, settings)))
@@ -368,6 +457,7 @@ def run_desktop(
         debug=debug,
         private_mode=False,  # keeps the page's settings (its origin: the fixed port)
         storage_path=str(storage),
+        icon=str(icon) if icon is not None else None,
         localization={
             "global.quitConfirmation": texts["busy"],
             "global.quit": texts["quit"],
@@ -411,9 +501,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="open the window, check the page, the models and the detector, then quit; "
         "exit code 0 if all work",
     )
+    launcher = parser.add_mutually_exclusive_group()
+    launcher.add_argument(
+        "--install-launcher",
+        action="store_true",
+        help="Linux: add this app, where it is now, to the applications menu, then quit",
+    )
+    launcher.add_argument(
+        "--remove-launcher", action="store_true", help="Linux: remove that launcher, then quit"
+    )
     args = parser.parse_args(argv)
     setup_logging()
     try:
+        if args.install_launcher or args.remove_launcher:
+            written = install_launcher() if args.install_launcher else remove_launcher()
+            verb = "written" if args.install_launcher else "removed"
+            for path in written:
+                print(f"{verb}: {path}")
+            if not written:
+                print("no launcher to remove")
+            return 0
         return run_desktop(
             pipeline=args.pipeline,
             extra=args.overrides,

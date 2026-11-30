@@ -22,8 +22,9 @@ change the command line, the API and the model contract. Model versions and thei
   WebEngine on Linux, WebView2 on Windows, WKWebView on macOS), for photos only. It restores
   faces with the ONNX models of its models folder on the CPU, without PyTorch, and opens the
   system's file dialogs. `scripts/build_desktop.py` builds it with PyInstaller into
-  `dist/facehall-desktop/` from a new dependency group `desktop`; `--self-check` checks a build.
-  Checked on Linux only.
+  `dist/facehall-desktop/` from a new dependency group `desktop`; `--self-check` checks a build,
+  and on Linux `--install-launcher` / `--remove-launcher` add it to the applications menu with
+  the path of the machine it runs on. Checked on Linux only.
 - `facehall.ui`: a photos-only mode, `POST /api/choose` for native dialogs, `prepare()`, and
   `ui.desktop_port` (8101). `facehall ui` itself is unchanged.
 - **Landmark error (NME)** in `facehall eval` (D42): the YuNet detector finds five landmarks in

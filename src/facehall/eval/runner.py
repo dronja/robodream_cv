@@ -24,8 +24,12 @@ protocol lists a digest for the split (``inputs_sha256``), a different digest is
 inputs changed (e.g. another OpenCV JPEG encoder), so results would not be comparable.
 
 SR outputs are rounded to 8-bit levels before scoring, as they would be when saved as images.
-Subsets: ``all``; ``non_blurry`` (D15); ``unpadded`` (D16); and ``<attr>`` / ``not_<attr>`` for
-every boolean manifest column in ``subgroups`` (e.g. CelebA ``Male``, ``Young``).
+Subsets: ``all``; ``non_blurry`` (D15); ``unpadded`` (D16); ``<attr>`` / ``not_<attr>`` for
+every boolean manifest column in ``subgroups`` (e.g. CelebA ``Male``, ``Young``); and, with
+``metrics.skin_tone.enabled``, one subset per apparent skin-tone group (``ita_above_41``, …,
+``facehall.eval.skintone``, D43). Those groups are per person: the median ITA of the person's HR
+crops in the evaluated split. ``per_image.parquet`` then also holds ``ita``, ``ita_person`` and
+``skin_tone`` (the group, -1 for none).
 """
 
 import hashlib
@@ -59,6 +63,7 @@ from facehall.eval.metrics import (
     psnr_y,
     ssim_y,
 )
+from facehall.eval.skintone import UNKNOWN, crop_ita, group_names, person_ita, tone_groups
 from facehall.eval.spectrum import SpectrumRatio
 from facehall.provenance import file_sha256, git_commit, package_versions
 from facehall.train.trainer import (
@@ -191,7 +196,9 @@ def evaluate_model(
     if metrics is None:
         metrics, landmarks = build_metrics(config, device), build_landmarks(config)
     scores, identity = metrics
-    eye_distance = interocular(dataset.crop_landmarks()) if landmarks is not None else None
+    tone = config.metrics.skin_tone
+    points = dataset.crop_landmarks() if landmarks is not None or tone.enabled else None
+    eye_distance = interocular(points) if landmarks is not None and points is not None else None
     model = model.to(device).eval()
     out = Path(config.output) / config.name / config.split / label
     (out / "samples").mkdir(parents=True, exist_ok=True)
@@ -210,6 +217,7 @@ def evaluate_model(
     ]
     values: dict[str, list[npt.NDArray[np.float64]]] = {name: [] for name in names}
     indices: list[npt.NDArray[np.int64]] = []
+    itas: list[npt.NDArray[np.float64]] = []
     padded: list[npt.NDArray[np.float64]] = []
     blurry: list[npt.NDArray[np.bool_]] = []
     degradations: list[str] = []
@@ -233,6 +241,16 @@ def evaluate_model(
                 values["identity"].append(cosine(identity.embed(sr), hr_embedding))
             if landmarks is not None and eye_distance is not None:
                 values["nme"].append(landmarks(sr, hr, eye_distance[batch_indices]))
+            if tone.enabled and points is not None:
+                itas.append(
+                    crop_ita(
+                        hr,
+                        points[batch_indices],
+                        position=tone.position,
+                        size=tone.size,
+                        min_chroma=tone.min_chroma,
+                    )
+                )
             indices.append(batch_indices)
             padded.append(batch["padded"].double().numpy())
             blurry.append(batch["blurry"].numpy())
@@ -254,11 +272,24 @@ def evaluate_model(
     order = columns["index"]
     columns |= {name: column[order] for name, column in subgroups.items()}
     columns |= {name: np.concatenate(chunks) for name, chunks in values.items()}
+    tones: list[str] = []
+    people: dict[str, int] = {}
+    if tone.enabled:
+        columns["ita"] = np.concatenate(itas)
+        identity_ids = dataset.column("identity_id")[order]
+        columns["ita_person"] = person_ita(columns["ita"], identity_ids)
+        columns["skin_tone"] = tone_groups(columns["ita_person"], tone.bounds)
+        tones = group_names(tone.bounds)
+        people = {
+            name: len(np.unique(identity_ids[columns["skin_tone"] == code]))
+            for code, name in enumerate(tones)
+        }
+        people["none"] = len(np.unique(identity_ids[columns["skin_tone"] == UNKNOWN]))
     files = [dataset.path(i).name for i in order.tolist()]
     table = pa.table({**columns, "path": files, "degradation": degradations})
     pq.write_table(table, out / "per_image.parquet")
 
-    subsets = summarize(columns, names, list(subgroups))
+    subsets = summarize(columns, names, list(subgroups), tones)
     spectral = spectrum.summary()
     summary = {
         "protocol": config.name,
@@ -280,6 +311,8 @@ def evaluate_model(
         "subsets": subsets,
         "spectrum": spectral,
     }
+    if tone.enabled:
+        summary["skin_tone_people"] = people
     write_json(out / "metrics.json", summary)
     log.info(
         "%s: %s, spectral peak %.2f in %.0f s",
@@ -338,9 +371,16 @@ def save_embeddings(path: Path, fingerprint: str, embeddings: npt.NDArray[np.flo
 
 
 def summarize(
-    columns: dict[str, npt.NDArray[Any]], metric_names: list[str], subgroups: list[str]
+    columns: dict[str, npt.NDArray[Any]],
+    metric_names: list[str],
+    subgroups: list[str],
+    tones: list[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Count, mean and standard deviation of every metric for every subset."""
+    """Count, mean and standard deviation of every metric for every subset.
+
+    ``tones`` names the skin-tone groups, lightest first; group ``k`` is the subset of the
+    images whose ``skin_tone`` column is ``k``.
+    """
     size = len(columns["index"])
     masks: dict[str, npt.NDArray[np.bool_]] = {
         "all": np.ones(size, dtype=bool),
@@ -351,6 +391,8 @@ def summarize(
         short = name.removeprefix("attr_")
         masks[short] = columns[name]
         masks[f"not_{short}"] = ~columns[name]
+    for code, name in enumerate(tones or []):
+        masks[name] = columns["skin_tone"] == code
     result: dict[str, dict[str, Any]] = {}
     for subset, mask in masks.items():
         stats: dict[str, Any] = {"count": int(mask.sum())}
@@ -404,6 +446,17 @@ def metric_setup(config: EvalConfig, nme: bool = False) -> dict[str, Any]:
             "detection": "the one whose landmarks lie closest to the crop template's",
             "normalization": "distance of the annotated eye centres in the HR crop",
             "missing": "images without a face in SR or HR have no NME and are counted",
+        }
+    tone = config.metrics.skin_tone
+    if tone.enabled:
+        setup["skin_tone"] = {
+            "estimate": "ITA = atan2(L* - 50, b*) in degrees of the median CIELAB colour of two "
+            "cheek patches of the HR crop (OpenCV sRGB to CIELAB, D65)",
+            "patch": {"position": tone.position, "half_side": tone.size},
+            "min_chroma": tone.min_chroma,
+            "per_person": "median ITA of the person's images in the evaluated split",
+            "bounds": list(tone.bounds),
+            "groups": group_names(tone.bounds),
         }
     return setup
 

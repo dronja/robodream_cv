@@ -23,12 +23,18 @@ change the command line, the API and the model contract. Model versions and thei
   image and per subset. Images without a face found are counted, not scored. The eight
   synthetic protocols enable it (`metrics.landmarks`); every model was evaluated again, with
   all earlier metrics reproduced exactly.
+- **Apparent skin-tone subgroups** in `facehall eval` (D43): the Individual Typology Angle of
+  the cheeks of each HR crop, a median per person, and three groups (ITA above 41°, 10° to 41°,
+  10° or below) as subsets of every synthetic evaluation (`metrics.skin_tone`). A coarse,
+  relative estimate from photos, not a skin type.
 
 ### Changed
 
 - **Quality gate:** on light and medium, a candidate's NME may exceed the reference's by at most
   0.002, and it may miss at most 0.1% of the images more (`nme_rise`, `nme_missing` in
   `configs/gate.yaml`). It needs evaluations with NME.
+- **Quality gate:** the subgroup ID check also covers the three skin-tone groups. It needs
+  evaluations with the skin-tone subsets.
 
 ## [0.1.0] - 2026-11-27
 

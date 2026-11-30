@@ -2572,3 +2572,148 @@ defaults chosen here). On light and medium, against the reference:
   failed: the ESRGAN recipe and the PR 3.3 models at both scales. The PR 3.3 ×8 model had
   passed D23 and was rejected by hand for its pattern (D24), so this is now the third automatic
   check that rejects it, after D26 and D28.
+
+### D43 — Apparent skin-tone subgroups from the ITA (amends D10)
+**Decision** (the user chose an ITA estimate, 2026-11-27; the details are defaults taken without
+a separate question): every synthetic evaluation also reports three subgroups of apparent skin
+tone (`facehall.eval.skintone`, `metrics.skin_tone` in the eight synthetic protocols).
+- **Per image:** the Individual Typology Angle, `atan2(L* − 50, b*)` in degrees, of the median
+  CIELAB colour of two cheek patches of the HR crop. Each patch is a square of side 0.3
+  interocular distances plus one pixel. Its centre is halfway from an eye centre to the mouth
+  corner below it, using the CelebA landmarks carried into the crop. A cheek colour with
+  chroma below 5, or with b* ≤ 0, gives no ITA.
+- **Per person:** the median ITA of the person's images in the evaluated split.
+- **Groups**, by the person's median: ITA above 41°, 10° to 41°, and 10° or below
+  (`ita_above_41`, `ita_10_to_41`, `ita_10_or_below`). The bounds merge the six ITA classes of
+  Chardon et al. (1991) in pairs: very light and light, intermediate and tan, brown and dark.
+- **In the gate:** the three groups join the subgroup ID check of D23. A candidate may lose
+  at most 0.01 ID similarity in each of them against the reference (`subgroups` in
+  `configs/gate.yaml`). The threshold is a default chosen after the references were measured
+  (below), as for D23.
+- **The WIDER protocols** have no identities, so they get no groups.
+
+**Why:**
+- **No annotation source:** D10 looked for one; none with known terms is in use. An estimate
+  from the HR photos needs no new data or weights.
+- **ITA** is a published colorimetric scale. The class bounds (above 55°, 41–55°, 28–41°,
+  10–28°, −30–10°, below −30°) were checked in a secondary source that cites Chardon et al.
+  1991 ([arXiv:2604.02055](https://arxiv.org/pdf/2604.02055)); the 1991 paper itself was not
+  opened, *needs verification*. ITA was defined for colorimeter readings of skin, not for
+  photos, and it is not equivalent to Fitzpatrick skin types. The groups are therefore
+  relative ("lighter", "darker"), not calibrated types.
+- **Per person, not per image:** on the CelebA val split (19,867 crops, 985 people), a single
+  photo's ITA depends mostly on the photo.
+  - The intraclass correlation of the per-image ITA within people is 0.25.
+  - The median of half of a person's photos correlates with the median of the other half at
+    r = 0.71. That gives an estimated reliability of 0.83 for the median of all of them.
+  - The groups of the two halves agree with Cohen's kappa 0.49.
+- **Three groups, not six:** the darkest classes hold few people. On test, the darkest of the
+  three groups already has only 55 people.
+
+**Patch choice on val** (by the reliability of the per-person median; test unused):
+
+| Patch | Per-image ITA, ICC | Per-person median, split-half r | Groups of the halves, kappa |
+|---|---:|---:|---:|
+| halfway from eye to mouth corner, half-side 0.15 (chosen) | 0.253 | 0.709 | 0.488 |
+| 0.65 of the way, half-side 0.15 | 0.265 | 0.720 | 0.437 |
+| halfway, half-side 0.25 | 0.251 | — | — |
+| 0.65 of the way, shifted outwards, half-side 0.22 | 0.263 | 0.722 | — |
+
+- The split-half numbers use the 924 val people with at least four colour photos.
+- The lower patch is slightly more reliable as a number but agrees worse on the groups.
+- In grids of one photo per person, the lower patch's darkest group mixed in more people with
+  visibly light skin.
+- This comparison was made before the b* > 0 condition was added. The condition takes the ITA
+  away from 132 more val crops.
+
+**Composition** (with the implementation; per image):
+
+| Split, group | People | Images | `Male` = 1 | `Young` = 1 |
+|---|---:|---:|---:|---:|
+| val, ITA above 41° | 589 | 12,959 | 0.30 | 0.80 |
+| val, 10° to 41° | 333 | 6,006 | 0.62 | 0.64 |
+| val, 10° or below | 62 | 899 | 0.85 | 0.69 |
+| test, ITA above 41° | 592 | 12,753 | 0.26 | 0.80 |
+| test, 10° to 41° | 353 | 6,373 | 0.60 | 0.69 |
+| test, 10° or below | 55 | 835 | 0.75 | 0.67 |
+
+- **No ITA:** 206 val and 228 test crops have no ITA (grey, or b* ≤ 0). One val person (3
+  images) has none and is in no group. On test every person has a group.
+- **`Pale_Skin`:** in a first per-image probe on test, the median ITA of `Pale_Skin` = 1 crops
+  was 74.9°, against 43.5° for the others.
+
+**Limitations:**
+- **Confounded with sex:** on test, the darkest group is 75% men and the lightest 26%.
+  - Possible reasons, not tested: men's cheeks in these photos may be redder or darker (tan,
+    beard shadow, no make-up), and there may be more men with dark skin among the celebrities.
+  - So a gap between the groups is partly a gap between `Male` = 1 and 0. That gap is already
+    known: ID similarity is lower for `Male` = 0 for every model, bicubic included.
+  - The gate compares models on the same images, so the confound does not bias it. But the
+    groups must not be read as skin types.
+- **Photo conditions:** lighting, white balance, make-up and tan move the ITA of a photo by tens
+  of degrees. In the grids, the darkest group still holds some tanned people with light skin
+  and photos in warm, dim light.
+- **Small darkest group:** 55 people on test, so its means are uncertain. Its uncertainty is
+  estimated by resampling people.
+
+**Results** (2026-11-30, commit `8b2c47e`, in a separate worktree):
+- **Runs:** bicubic and both references on the eight synthetic test protocols, 16 runs.
+- **Reproduction:** every earlier metric, subset, spectrum and input digest reproduced exactly.
+- **Intervals:** 95%, from resampling people (2,000 draws), on the paired differences of the
+  same images.
+
+Model minus bicubic upscale in ID similarity, per group, with the 95% interval:
+
+| Scale, level | ITA above 41° | 10° to 41° | 10° or below |
+|---|---|---|---|
+| ×4 clean (bicubic) | −0.026 [−0.028, −0.024] | −0.035 [−0.037, −0.033] | −0.036 [−0.043, −0.030] |
+| ×4 light | −0.066 [−0.069, −0.064] | −0.075 [−0.078, −0.072] | −0.073 [−0.081, −0.066] |
+| ×4 medium | −0.039 [−0.042, −0.035] | −0.057 [−0.061, −0.053] | −0.052 [−0.061, −0.043] |
+| ×4 heavy | +0.006 [+0.002, +0.010] | −0.014 [−0.019, −0.010] | −0.012 [−0.024, −0.000] |
+| ×8 clean (bicubic) | +0.001 [−0.003, +0.004] | −0.013 [−0.018, −0.009] | −0.010 [−0.024, +0.003] |
+| ×8 light | +0.009 [+0.006, +0.013] | −0.004 [−0.009, +0.001] | +0.001 [−0.010, +0.014] |
+| ×8 medium | +0.035 [+0.031, +0.039] | +0.024 [+0.019, +0.029] | +0.025 [+0.013, +0.036] |
+| ×8 heavy | +0.034 [+0.030, +0.038] | +0.024 [+0.019, +0.029] | +0.019 [+0.005, +0.032] |
+
+**The gap between the darkest and the lightest group**, in model minus bicubic, with both
+groups weighted to the same sex mix (the test split's 38.7% `Male` = 1):
+
+| Level | ×4 | ×8 |
+|---|---|---|
+| clean (bicubic) | −0.014 [−0.021, −0.008] | −0.020 [−0.031, −0.007] |
+| light | −0.009 [−0.018, −0.000] | −0.014 [−0.025, −0.003] |
+| medium | −0.014 [−0.022, −0.006] | −0.017 [−0.029, −0.005] |
+| heavy | −0.016 [−0.026, −0.005] | −0.015 [−0.028, −0.003] |
+
+**Observations:**
+- **Absolute ID** is higher in the darker groups, for the bicubic upscale too (×4 light, model:
+  0.469 / 0.490 / 0.497). This follows the sex mix: `Male` = 1 faces score higher for every
+  model (PR 1.7). It is not a gain for darker skin.
+- **Against the bicubic upscale,** both models lose 0.01–0.02 more ID on the darkest group than
+  on the lightest, at every level and both scales. Weighting both groups to the same sex mix
+  does not remove the gap; every interval excludes zero.
+- **Few people behind it:** within men, the gap is about zero; its interval includes zero
+  everywhere except ×8 heavy. Within women it is −0.012 to −0.033. But the darkest group has
+  only 15 women (210 images), against 42 men (625 images). The gap therefore rests on few
+  people, and the bootstrap over 15 people is only approximate.
+- **Possible reasons** (not tested):
+  - fewer such faces in the training data (the ITA of the train split was not measured);
+  - the dim, warm-lit photos that fall into the darkest group;
+  - the recognition model's own behaviour on darker faces.
+- **NME** rises towards the darker groups for the models and the bicubic upscale alike. ×4
+  light: model 0.052 / 0.060 / 0.068, bicubic 0.081 / 0.088 / 0.104. So YuNet is less precise
+  on these faces, or the photos are harder. The models' improvement over bicubic is, if
+  anything, larger on darker faces (×4 light: −0.029 / −0.028 / −0.036).
+
+**Gate threshold** (default, as for D23):
+- **The rule:** 0.01 per skin-tone group, the value of the other subgroups.
+- **Noise:** in the darkest group, the 95% half-width of a paired difference between two models
+  is 0.006–0.008. 0.01 is about 2.5–3.5 standard errors, so a model no worse than the reference
+  fails a group by chance in under about 1% of the checks.
+- **Replayed** on every earlier gate pair (PR 3.1–3.8), from the per-image results: no verdict
+  changes. Only the ESRGAN recipe fails the groups, and it already failed.
+  - Each identity-loss candidate gained more ID on the darkest group than on the lightest
+    against its predecessor. For example, the ×4 reference against `srresnet_x4` on light:
+    +0.031 / +0.032 / +0.038.
+- **What the gate does not do:** it compares a candidate with the reference in each group, not
+  the groups with each other. The gap above is reported in the model card, not gated.

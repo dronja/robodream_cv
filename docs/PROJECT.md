@@ -97,10 +97,14 @@ As of 2026-11-30:
     The remaining items (prior-guided model, NME, skin tone) came after Phase 4 (D30).
   - Resumed on 2026-11-27 in the order the user chose: NME, then skin tone, then the
     prior-guided model at ×8.
-  - PR 3.11 (landmark error, NME, D42; in review; branch `feat/nme`): every model re-evaluated,
+  - Merged: PR 3.11 (landmark error, NME, D42; PR #46, `860859b`): every model re-evaluated,
     and an NME check in the gate. Result: every trained model moves the landmarks less than a
     bicubic upscale. The models with patterns or invented detail (PR 3.3, ESRGAN) move them
     more than their L1 starts. No earlier gate verdict changes (§9).
+  - PR 3.12 (apparent skin-tone subgroups, D43; in review; branch `feat/skin-tone`): three
+    groups from the ITA of the HR cheeks, and the groups in the gate's subgroup check. Result:
+    against a bicubic upscale, both references lose 0.01–0.02 more ID on the darkest group than
+    on the lightest. The gap rests on few people (§9).
 - **Phase 4 (inference pipeline): done** on 2026-11-27 (D30).
   - Merged: PR 4.1 (face detection with five landmarks: YuNet, D31; PR #28, `558fdd1`).
     Result: an upscale by the model scale finds 95–99% of faces of the model input size, but
@@ -166,9 +170,9 @@ As of 2026-11-30:
   English and Ukrainian. It chooses photos, videos and folders on this computer, runs the
   enhancement in a queue, compares each result with its original and writes the outputs to a
   folder per run (§9).
-- **All phases of the plan are done.** What remains is optional: the rest of Phase 3 (skin
-  tone and the prior-guided model; NME is PR 3.11), H.264/H.265 degradations (Phase 2), and the
-  detection speed-ups proposed in §11.
+- **All phases of the plan are done.** What remains is optional: the prior-guided model (the
+  last Phase 3 item; NME and skin tone are PR 3.11 and 3.12), H.264/H.265 degradations
+  (Phase 2), and the detection speed-ups proposed in §11.
 - **Scope:** the product is used locally only, with no production deployment (D13).
 - Legacy weights are still tracked in `legacy/`; uploading them to GitHub Releases needs a separate
   confirmation (D7).
@@ -227,6 +231,7 @@ robodream_cv/
 │   │                          # spectrum.py (periodic-pattern check, D28),
 │   │                          # detection.py (detection and alignment measures, D31),
 │   │                          # landmarks.py (NME of five YuNet points, D42),
+│   │                          # skintone.py (apparent skin-tone groups from the ITA, D43),
 │   │                          # endtoend.py (pipeline on synthetic scenes, PR 4.2),
 │   │                          # temporal.py (flicker on synthetic clips, PR 4.5)
 │   ├── pipeline.py            # end-to-end inference: detect, align, restore, paste back (PR 4.2);
@@ -425,7 +430,8 @@ The limitations of the real-world set are listed in §6.5.
 - Images with `Blurry = 1` (about 5% of every split) are poor HR targets. The manifest keeps them
   in the `attr_blurry` column. Whether to filter them is decided in PR 1.4 (Q4).
 - There is no skin-tone annotation: `Pale_Skin` is a binary attribute, not a skin-tone scale.
-  The plan is in D10.
+  The evaluation estimates apparent skin tone from the HR photos instead (D43): a coarse,
+  relative grouping, confounded with sex and photo conditions, not a skin type.
 - Some CelebA aligned images already contain stretched, streaky borders from the dataset's own
   alignment. Seen on 2026-11-24 in a train crop whose `padded` fraction was 0: the streaks come
   from the source image, not from our crop. How often this happens is not measured yet; `padded`
@@ -518,6 +524,7 @@ The authoritative log, with reasons, is [`DECISIONS.md`](DECISIONS.md).
 | — | Docker images: `python:3.12.14-slim`, dependency groups from `uv.lock`, no weights inside, non-root, port on the host's 127.0.0.1 (`DECISIONS.md`, PR 5.4) |
 | D41 | Web interface `facehall ui`: Material Design 3 by hand (no framework, no CDN), English and Ukrainian, local paths instead of uploads, 127.0.0.1 with a session key; the models of `facehall enhance` |
 | D42 | Landmark error (NME) in every synthetic evaluation: five YuNet points on SR against YuNet on HR, over the annotated eye distance; images without a face counted, not scored |
+| D43 | Apparent skin-tone subgroups (amends D10): the ITA of the HR cheeks, a median per person, three groups (above 41°, 10–41°, 10° or below); in the gate's subgroup ID check |
 
 ## 8. Licenses — status
 
@@ -1375,7 +1382,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **Consequence:** at ×8 the gate's ID rule does not allow the perceptual term with these
     losses. Better ×8 identity has to come from elsewhere (the prior-guided model), or the gate
     has to change (the user's decision).
-- **Landmark error, NME (PR 3.11, in review).** Decision, calibration, the full table and the
+- **Landmark error, NME (PR 3.11, done).** Decision, calibration, the full table and the
   gate rule in `DECISIONS.md` (D42).
   - **Measure** (`facehall.eval.landmarks`):
     - YuNet (D31) finds the five points in the SR crop and in the HR crop, at 128 px and score
@@ -1409,6 +1416,43 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **Gate:** on light and medium, NME at most the reference's plus 0.002 and at most 0.1% of the
     images more without a face (`nme_rise`, `nme_missing`). Replayed on every earlier pair: no
     verdict changes; NME adds a failure only where a model already failed.
+- **Apparent skin-tone subgroups (PR 3.12, in review).** Decision, design choices, composition,
+  the full tables and the gate threshold in `DECISIONS.md` (D43, amends D10).
+  - **Measure** (`facehall.eval.skintone`):
+    - the ITA, `atan2(L* − 50, b*)`, of the median CIELAB colour of two cheek patches of each HR
+      crop, placed by the CelebA landmarks;
+    - a median per person in the evaluated split;
+    - three groups: above 41°, 10° to 41°, 10° or below (Chardon's six classes merged in pairs;
+      the bounds come from a secondary source, *needs verification*).
+  - **In every synthetic evaluation:** `ita`, `ita_person` and `skin_tone` per image; three
+    subsets in `metrics.json` and the report.
+  - **Reliability on val:** the per-person median has an estimated reliability of 0.83, and the
+    groups of two halves of each person's photos agree with kappa 0.49. A single photo's ITA
+    depends mostly on the photo (ICC 0.25).
+  - **Test composition:**
+    - 592, 353 and 55 people (12,753, 6,373 and 835 images);
+    - `Male` = 1 in 26%, 60% and 75% of the images: the groups are confounded with sex.
+  - **Runs:** bicubic and both references on the eight protocols, from commit `8b2c47e`; every
+    earlier metric reproduced exactly.
+  - **Model minus bicubic in ID,** darkest group minus lightest, with the same sex mix (95%
+    interval from resampling people):
+
+    | Level | ×4 | ×8 |
+    |---|---|---|
+    | clean | −0.014 [−0.021, −0.008] | −0.020 [−0.031, −0.007] |
+    | light | −0.009 [−0.018, −0.000] | −0.014 [−0.025, −0.003] |
+    | medium | −0.014 [−0.022, −0.006] | −0.017 [−0.029, −0.005] |
+    | heavy | −0.016 [−0.026, −0.005] | −0.015 [−0.028, −0.003] |
+
+  - **Observations:**
+    - both models lose more ID against bicubic on the darkest group, at every level;
+    - most of the gap comes from the 15 women of that group; within men it is about zero;
+    - the absolute ID is higher in the darker groups, because of their sex mix;
+    - NME is higher in the darker groups for bicubic too, so YuNet is less precise there; the
+      models' gain over bicubic is not smaller.
+  - **Gate:** the three groups join the subgroup ID check (−0.01 against the reference, D23).
+    Replayed on every earlier pair: no verdict changes. The gate does not compare groups with
+    each other, so the gap is reported in the model card, not gated.
 
 ### Phase 4
 
@@ -1952,7 +1996,9 @@ hundred images, 1–2 epochs, under 5 min) comes before every full run. Full tra
 - [x] **PR 3.11** NME metric: five YuNet points (D31, MIT) on SR against HR, over the eye
       distance (D42); every model re-evaluated on the synthetic protocols (§9)
 - [x] Quality-gate thresholds (D23) and the subgroup check for `Male` and `Young`
-- [ ] Skin-tone subgroup (D10)
+- [x] **PR 3.12** Skin-tone subgroups: the ITA of the HR cheeks, a median per person, three
+      groups (D43, amends D10); the references and bicubic evaluated; the groups in the gate's
+      subgroup ID check (§9)
 
 **Done when** the new model passes the quality gates in `CLAUDE.md` §10.
 
@@ -2062,6 +2108,12 @@ Closed:
   finds five points only: brows, the face contour and the shape of the eyes are not measured.
   Its mean skips images without a face found, so a model that hides faces is caught only by
   the gate's `missing` check.
+- The skin-tone groups (D43) are estimated from the colour of celebrity photos, which lighting,
+  white balance, make-up and tan move by tens of degrees of ITA. They are relative groups, not
+  skin types, and they are confounded with sex. The darkest group has 55 people on test (15
+  women), so its numbers are uncertain. Against a bicubic upscale both references lose more ID
+  there (PR 3.12); the cause is not known, and the training split's skin-tone mix was not
+  measured.
 - ID similarity is computed with a model that was itself trained on face photos; it measures
   closeness to the reference, not identity "recovery", and it may be biased across subgroups.
 - CI time on 2026-11-27 (PR #37), as two parallel jobs:
@@ -2195,7 +2247,8 @@ uv run facehall train --resume runs/<id>                            # continue a
 uv run python scripts/quality_gate.py --scale 4 --candidate <label> # quality gate (D23, D26, D28);
                                                # needs the light, medium and wider_real evals
                                                # (light and medium from PR 3.7 on: spectrum;
-                                               # from PR 3.11 on: NME)
+                                               # from PR 3.11 on: NME; from PR 3.12 on: the
+                                               # skin-tone subsets)
 uv run facehall train --config configs/train/fnet_x4.yaml           # full run (confirm first)
 uv run facehall train --config configs/train/fnet_x4.yaml --set train.batch_size=32 --set seed=1
 FACEHALL_DATA=/other/root uv run facehall train --config ...        # data root on another machine

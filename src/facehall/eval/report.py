@@ -49,6 +49,12 @@ SUBSET_TITLES = {
     "young": "`Young` = 1",
     "not_young": "`Young` = 0",
 }
+# Apparent skin-tone groups (D43) with the default ITA bounds; other bounds keep their names.
+TONE_TITLES = {
+    "ita_above_41": "skin tone: ITA > 41° (lighter, D43)",
+    "ita_10_to_41": "skin tone: ITA 10°–41°",
+    "ita_10_or_below": "skin tone: ITA ≤ 10° (darker)",
+}
 
 
 def collect(root: Path) -> list[dict[str, Any]]:
@@ -75,6 +81,8 @@ def render(summaries: list[dict[str, Any]], *, split: str = "test") -> str:
         "> NME is the error of five YuNet landmarks on SR against those on HR, over the eye",
         "> distance (D42); its mean skips images without a face found in SR or HR (counted as",
         "> `missing` in `metrics.json`); — where a model was evaluated before the metric existed.",
+        "> Skin-tone subsets group people by the median ITA of their HR photos (D43): a coarse",
+        "> estimate of apparent skin lightness, not a skin type; — for older evaluations.",
         "> Comparison grids show CelebA faces and are kept local (D19).",
         "",
         "These numbers describe how close a reconstruction is to the reference photo. A high",
@@ -118,11 +126,9 @@ def render(summaries: list[dict[str, Any]], *, split: str = "test") -> str:
             "| Subset | Images | " + " | ".join(short_label(s) for s in rows) + " |",
             "|---|---:|" + "---|" * len(rows),
         ]
-        for subset, title in SUBSET_TITLES.items():
-            stats = first["subsets"].get(subset)
-            if stats is None:
-                continue
-            cells = [compact(s["subsets"][subset]) for s in rows]
+        for subset, title in subset_titles(rows).items():
+            stats = next(s["subsets"][subset] for s in rows if subset in s["subsets"])
+            cells = [compact(s["subsets"][subset]) if subset in s["subsets"] else "—" for s in rows]
             lines.append(f"| {title} | {stats['count']:,} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
@@ -248,6 +254,16 @@ def level_summary(summaries: list[dict[str, Any]], scale: int) -> list[str]:
 def cell(stats: dict[str, Any], key: str, fmt: str) -> str:
     value = stats.get(key)
     return fmt.format(value["mean"]) if value else "—"
+
+
+def subset_titles(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """The subsets any of ``rows`` has, in report order, with their titles."""
+    present = [name for row in rows for name in row["subsets"]]
+    titles = {name: title for name, title in SUBSET_TITLES.items() if name in present}
+    for name in dict.fromkeys(present):
+        if name.startswith("ita_"):
+            titles[name] = TONE_TITLES.get(name, f"skin tone: `{name}` (D43)")
+    return titles
 
 
 def compact(stats: dict[str, Any]) -> str:

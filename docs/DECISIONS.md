@@ -2516,4 +2516,59 @@ question): every synthetic evaluation also reports the NME of five facial landma
 - YuNet follows a 1 px shift by 0.96 px on average; the NME of a pure 1 px shift would be
   0.031, and the rest is the detector's noise.
 - All 2,000 HR crops of the calibration had a face.
-- **Cost:** about 0.6 ms per crop on one CPU thread, about 30 s per protocol.
+- **Cost:** about 0.6 ms per crop on one CPU thread. A synthetic evaluation took 166–179 s
+  (median 179 s) instead of about 155 s.
+
+**Re-evaluation** (2026-11-27, commit `2db53ff`, in a separate worktree):
+- every model on the eight synthetic test protocols: 9 models per scale, 72 runs, one at a
+  time;
+- in every run, all earlier metrics (subsets, spectrum, input digest) reproduced exactly.
+
+**Results:** NME on test, with the images without a face in brackets.
+
+| Scale, model | bicubic | light | medium | heavy |
+|---|---|---|---|---|
+| ×4 bicubic upscale | 0.0658 (2) | 0.0841 (5) | 0.1144 (10) | 0.1683 (74) |
+| ×4 reference (`srresnet_id_perc_robust_x4`) | 0.0463 (2) | 0.0555 (2) | 0.0628 (2) | 0.0714 (2) |
+| ×4 L1 (`srresnet_x4`) | 0.0471 (2) | 0.0562 (2) | 0.0640 (4) | 0.0735 (2) |
+| ×4 identity, PR 3.3 (`srresnet_id_x4`) | 0.0505 (3) | 0.0617 (2) | 0.0729 (5) | 0.0845 (6) |
+| ×4 ESRGAN recipe (`srresnet_gan_x4`) | 0.0596 (3) | 0.0630 (2) | 0.0676 (3) | 0.0773 (3) |
+| ×8 bicubic upscale | 0.1210 (14) | 0.1717 (45) | 0.2525 (205) | 0.4378 (1,153) |
+| ×8 reference (`srresnet_id_robust_x8`) | 0.0681 (2) | 0.0755 (3) | 0.0837 (2) | 0.1008 (6) |
+| ×8 L1 (`srresnet_x8`) | 0.0681 (3) | 0.0745 (5) | 0.0828 (8) | 0.1044 (13) |
+| ×8 identity, PR 3.3 (`srresnet_id_x8`) | 0.0773 (2) | 0.0881 (3) | 0.0975 (3) | 0.1123 (7) |
+| ×8 ESRGAN recipe (`srresnet_gan_x8`) | 0.0797 (2) | 0.0841 (2) | 0.0868 (2) | 0.0922 (2) |
+
+- **Every trained model** moves the landmarks less than a bicubic upscale.
+  - The bicubic upscale's blur also hides faces from the detector: 1,153 of 19,961 at ×8 heavy.
+  - Its mean is over the faces that were found, so it is, if anything, too low.
+- **The references** have the lowest NME at ×4 on every level. At ×8 the reference is within
+  0.001 of its L1 start on clean, light and medium inputs, and better on heavy ones.
+- **The PR 3.3 identity models** raise ID similarity but move the landmarks: +0.0055 (×4) and
+  +0.0136 (×8) on light against their L1 starts. This is the stripe pattern of D24 seen from
+  another side. The robust identity loss of the ×8 reference costs +0.001.
+- **The ESRGAN recipe** is also worse than its L1 start on light and medium. At ×8 heavy it has
+  the lowest NME of all, while its ID similarity is the lowest of the trained models. A face
+  can be well shaped and still another person's.
+- **The models trained on clean inputs** (Phase 1 FNet and CNet) degrade fastest. FNet ×8 on
+  heavy inputs: 0.3691, with 803 faces not found.
+
+**Gate** (the user asked on 2026-11-27 for merges without waiting, so the thresholds are
+defaults chosen here). On light and medium, against the reference:
+- the candidate's NME is at most the reference's plus 0.002;
+- it misses at most 0.1% of the images more (about 20) than the reference.
+
+`nme_rise` and `nme_missing` in `configs/gate.yaml`.
+- **Why 0.002:** about 0.06 px at the median eye distance. That is far below a visible change,
+  but 2–5 times the uncertainty of a paired difference.
+  - The comparison: each reference against its L1 start, on the same images, with people
+    resampled.
+  - The 95% intervals have half-widths of 0.0004 (×4 light), 0.0005 (×4 medium), 0.0012 (×8
+    light) and 0.0006 (×8 medium).
+- **Why a missing check:** the NME mean skips images without a face. A model that turned faces
+  into something the detector does not find would otherwise lower its mean.
+- **Replayed on every earlier gate pair** (the PR 3.1–3.8 candidates against the reference of
+  their time): no verdict changes. NME adds an independent failure where a model already
+  failed: the ESRGAN recipe and the PR 3.3 models at both scales. The PR 3.3 ×8 model had
+  passed D23 and was rejected by hand for its pattern (D24), so this is now the third automatic
+  check that rejects it, after D26 and D28.

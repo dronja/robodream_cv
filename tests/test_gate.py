@@ -33,6 +33,8 @@ def write(
     lpips: float,
     ids: float,
     peak: float | None = None,
+    nme: float | None = None,
+    missing: int = 0,
     **groups: float,
 ) -> None:
     for protocol in ("light_x4", "medium_x4"):
@@ -46,6 +48,9 @@ def write(
             }
         path = root / protocol / "test" / label / "metrics.json"
         path.parent.mkdir(parents=True, exist_ok=True)
+        subsets["all"]["count"] = 10_000
+        if nme is not None:
+            subsets["all"]["nme"] = {"mean": nme, "std": 0.01, "missing": missing}
         metrics: dict[str, Any] = {"inputs_sha256": "abc", "subsets": subsets}
         if peak is not None:
             metrics["spectrum"] = {"peak_ratio": peak}
@@ -142,6 +147,34 @@ def test_gate_spectral_check(tmp_path: Path) -> None:
         check(gate, tmp_path, 4, "clean")
 
 
+def test_gate_landmark_check(tmp_path: Path) -> None:
+    gate = config()
+    gate.nme_rise, gate.nme_missing = 0.002, 0.001
+    write(tmp_path, "ref", psnr=25.0, lpips=0.30, ids=0.40, nme=0.075, missing=3)
+    write(tmp_path, "close", psnr=25.0, lpips=0.25, ids=0.45, nme=0.0769, missing=13)
+    write(tmp_path, "moved", psnr=25.0, lpips=0.25, ids=0.45, nme=0.0771, missing=3)
+    write(tmp_path, "hiding", psnr=25.0, lpips=0.25, ids=0.45, nme=0.070, missing=14)
+    write(tmp_path, "old", psnr=25.0, lpips=0.25, ids=0.45)  # evaluated before the NME
+    checks = check(gate, tmp_path, 4, "close")
+    assert not failed(checks)
+    nme = [c for c in checks if c.name == "nme"][0]
+    assert (nme.candidate, nme.reference, nme.limit) == (0.0769, 0.075, "<= reference + 0.002")
+    assert failed(check(gate, tmp_path, 4, "moved")) == {"nme"}
+    assert failed(check(gate, tmp_path, 4, "hiding")) == {"nme: missing"}
+    assert "| nme: missing | 14 | 3 | <= reference + 10 | **fail** |" in render(
+        check(gate, tmp_path, 4, "hiding"), "hiding", "ref"
+    )
+    with pytest.raises(ValueError, match="candidate's metrics.json has no NME"):
+        check(gate, tmp_path, 4, "old")
+    with pytest.raises(ValueError, match="reference's metrics.json has no NME"):
+        check(gate, tmp_path, 4, "close", "old")
+    gate.nme_rise = None  # no check: older evaluations pass through
+    assert not any(c.name.startswith("nme") for c in check(gate, tmp_path, 4, "old"))
+    gate.nme_rise = -0.1
+    with pytest.raises(ValueError, match="must not be negative"):
+        check(gate, tmp_path, 4, "close")
+
+
 def test_gate_errors(tmp_path: Path) -> None:
     write(tmp_path, "ref", psnr=25.0, lpips=0.30, ids=0.40)
     with pytest.raises(FileNotFoundError, match="evaluate missing"):
@@ -162,6 +195,7 @@ def test_repository_gate_config() -> None:
     assert (gate.psnr_drop, gate.subgroup_id_drop) == (0.3, 0.01)
     assert set(gate.references) == {4, 8}
     assert (gate.realworld, gate.kid_stds, gate.spectral_peak) == ("wider_real", 2.0, 1.0)
+    assert (gate.nme_rise, gate.nme_missing) == (0.002, 0.001)
     for protocol in [*gate.protocols, gate.realworld]:
         for scale in gate.references:
             assert (CONFIGS / "eval" / f"{protocol}_x{scale}.yaml").is_file()

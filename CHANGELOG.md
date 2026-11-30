@@ -18,6 +18,17 @@ change the command line, the API and the model contract. Model versions and thei
   session key (D41).
 - `ui` settings in `configs/pipeline/default.yaml`. The records in the marks of the outputs do
   not include them, so `facehall enhance` writes the same records as before.
+- **Landmark error (NME)** in `facehall eval` (D42): the YuNet detector finds five landmarks in
+  the output and in the original, and their mean distance over the eye distance is reported per
+  image and per subset. Images without a face found are counted, not scored. The eight
+  synthetic protocols enable it (`metrics.landmarks`); every model was evaluated again, with
+  all earlier metrics reproduced exactly.
+
+### Changed
+
+- **Quality gate:** on light and medium, a candidate's NME may exceed the reference's by at most
+  0.002, and it may miss at most 0.1% of the images more (`nme_rise`, `nme_missing` in
+  `configs/gate.yaml`). It needs evaluations with NME.
 
 ## [0.1.0] - 2026-11-27
 

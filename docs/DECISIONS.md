@@ -2684,11 +2684,17 @@ loss, ×8 first, 2026-11-27; the details are defaults taken without a separate q
   - the D23 checks on val light and medium (lower LPIPS, higher ID similarity, PSNR-Y at most
     0.3 dB lower, subgroup ID at most 0.01 lower);
   - the D26 KID check on WIDER `val`;
-  - the D28 spectral limit.
+  - the D28 spectral limit;
+  - the D42 landmark checks (NME at most the reference's plus 0.002, at most 0.1% of the images
+    more without a face);
+  - the subgroup ID check on the three skin-tone groups too (D43).
+
+  That is `configs/gate.yaml` with `split: val`, run by `scripts/quality_gate.py`.
 - **Among the qualifying,** the one with the highest mean ID similarity on light and medium is
   run again from a clean commit and evaluated on test.
-- **NME and the skin-tone groups** (D42, D43) are reported for every variant. They join the
-  rule only once their gate thresholds are decided.
+- **Amended before the runs** (2026-11-30): the first version of this rule reported NME and the
+  skin-tone groups without gating them, because their thresholds were not decided yet. They
+  were decided in PR 3.11 and 3.12, before any prior-model run beyond the smoke run.
 
 **Why:**
 - **Prior:** the ×8 identity gains have stalled. Every perceptual weight lowered ID (PR 3.9,

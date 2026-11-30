@@ -176,7 +176,7 @@ As of 2026-11-30:
   English and Ukrainian. It chooses photos, videos and folders on this computer, runs the
   enhancement in a queue, compares each result with its original and writes the outputs to a
   folder per run (§9).
-- **Desktop app** (PR 5.7, in review; D45): the same page in a window of its own, for Linux,
+- **Desktop app** (PR 5.7, PR #50, `1b7e60f`; D45): the same page in a window of its own, for Linux,
   Windows and macOS, photos only. Built and checked on this Linux machine only; Windows and
   macOS are unverified until built there (§9).
 - **All phases of the plan are done,** and so is every Phase 3 item (the prior-guided model
@@ -1959,7 +1959,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
     - **Both languages and themes,** 1440 and 390 px wide.
     - **An output "folder" that is a file** is refused with a readable message.
     - **The log** holds no query strings.
-- **The desktop app (PR 5.7, in review).** Decision, defaults, checks and reasons in
+- **The desktop app (PR 5.7, done).** Decision, defaults, checks and reasons in
   `DECISIONS.md` (D45); the user's guide in `USAGE.md` §7.
   - **What it is:** the page of `facehall ui` in a window of its own (pywebview), for photos
     only, on Linux, Windows and macOS.

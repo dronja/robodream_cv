@@ -313,7 +313,7 @@ def test_repository_train_configs(name: str, degrade: str, monkeypatch: pytest.M
         assert config.train.init_part == "coarse"
         weights = config.train.losses
         assert (weights.pixel, weights.identity) == (1.0, 0.1)
-        assert min(weights.coarse, weights.heatmap, weights.component) > 0
+        assert (weights.coarse, weights.heatmap, weights.component) == (1.0, 1.0, 0.0)  # D44
         assert config.train.best_metric == "none"
     elif model == "srresnet":
         assert recipe == ("l1", 2e-4, "cosine")

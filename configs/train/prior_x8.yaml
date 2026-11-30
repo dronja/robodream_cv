@@ -21,7 +21,7 @@ train:
     identity: 0.1
     coarse: 1.0
     heatmap: 1.0
-    component: 1.0
+    component: 0.0     # chosen on val among 0, 1 and 3 (D44): 1 and 3 lower ID similarity
   prior:
     sigma: 1.0          # heatmap px (4 HR px at stride 4)
     eye_box: 0.6        # x the eye distance (about 19 px at 128)

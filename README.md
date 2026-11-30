@@ -260,9 +260,13 @@ frame, mostly spent finding the faces.
   the restored detections were not faces, and only 52% / 29% of the small faces were found. Both
   numbers are optimistic: the detector was trained on those photos.
 - **Videos** flicker more than the input, because each frame is restored on its own.
-- **Subgroups:** ID similarity is lower for faces annotated `Male` = 0 than `Male` = 1 (CelebA's
-  binary attribute) on every test level, bicubic upscale included. Skin tone is not measured:
-  CelebA has no such annotation.
+- **Subgroups:**
+  - ID similarity is lower for faces annotated `Male` = 0 than `Male` = 1 (CelebA's binary
+    attribute) on every test level, bicubic upscale included.
+  - Against a bicubic upscale, the models lose 0.01–0.02 more ID on the darkest of three groups
+    of apparent skin tone than on the lightest. The groups are estimated from the colour of the
+    cheeks in the photos, so they are not skin types (`docs/DECISIONS.md`, D43). The darkest
+    group holds only 55 people.
 - **Training data:** CelebA celebrities, near-frontal and well lit, with JPEG artifacts in the
   targets.
 
@@ -309,7 +313,6 @@ baselines (`docs/RESULTS.md`), and the SRGAN result most likely came from its tr
 
 - A prior-guided model (coarse SR → facial landmarks or parsing → fine SR, as in FSRNet), for
   better identity at ×8.
-- A skin-tone subgroup in the evaluation.
 - Faster face detection, which takes most of the time of a larger photo.
 
 ---

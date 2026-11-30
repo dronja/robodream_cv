@@ -179,7 +179,7 @@ As of 2026-11-30:
 - **Desktop app** (PR 5.7, PR #50, `1b7e60f`; D45): the same page in a window of its own, for Linux,
   Windows and macOS, photos only. Built and checked on this Linux machine only; Windows and
   macOS are unverified until built there (§9).
-- **Debian package** (PR 5.8, in review; D46): the desktop app, both reference models and a menu
+- **Debian package** (PR 5.8, PR #54, `be503db`; D46): the desktop app, both reference models and a menu
   entry in one `.deb`, built in an Ubuntu 24.04 container; installs and self-checks on Ubuntu
   24.04, Debian 13 and Ubuntu 26.04 (§9).
 - **All phases of the plan are done,** and so is every Phase 3 item (the prior-guided model
@@ -2010,7 +2010,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
     this Ubuntu 26.04. Older systems (Ubuntu 24.04: 2.39) need a build of their own. Measured
     with `objdump -T` over the folder; not run on another machine yet. The Debian package
     (below) is built on Ubuntu 24.04 instead.
-- **The Debian package (PR 5.8, in review).** Decision, layout and reasons in `DECISIONS.md`
+- **The Debian package (PR 5.8, done).** Decision, layout and reasons in `DECISIONS.md`
   (D46); the user's guide in `USAGE.md` §7.5.
   - **Build:** `scripts/build_deb.py` builds the image of `desktop/Dockerfile.deb` (Ubuntu
     24.04 with the libraries of the window), then, in a container of it as this user, with the

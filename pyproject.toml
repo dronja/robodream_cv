@@ -109,7 +109,7 @@ files = ["src", "tests", "scripts"]
 [[tool.mypy.overrides]]
 module = [
     "onnxruntime", "onnxruntime.*", "pyarrow", "pyarrow.*", "torchvision", "torchvision.*",
-    "webview", "webview.*",  # pywebview: in the desktop environment only (D45)
+    "webview", "webview.*", "qtpy", "qtpy.*",  # in the desktop environment only (D45)
 ]
 ignore_missing_imports = true
 

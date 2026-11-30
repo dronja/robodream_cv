@@ -6,6 +6,7 @@ The window itself was checked by hand and with ``--self-check`` (docs/PROJECT.md
 
 import importlib.util
 import json
+import shutil
 import socket
 import subprocess
 import sys
@@ -116,6 +117,96 @@ def test_the_photo_filter_matches_both_cases() -> None:
     assert text.startswith("Фото (") and text.endswith(")")
     patterns = text[len("Фото (") : -1].split(";")
     assert {"*.jpg", "*.JPG", "*.tiff", "*.TIFF", "*.webp"} <= set(patterns)
+
+
+# --- the Linux launcher --------------------------------------------------------------------
+
+
+@pytest.fixture
+def built(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A built app on Linux: its folder, bundle and executable; returns the executable."""
+    folder = home / "apps" / "my facehall"
+    bundle = folder / "_internal"
+    bundle.mkdir(parents=True)
+    (bundle / "icon.png").write_bytes(b"png")
+    executable = folder / "facehall-desktop"
+    executable.write_bytes(b"elf")
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / "data"))
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys._MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr("sys.executable", str(executable))
+    monkeypatch.setattr(desktop, "setup_logging", lambda: None)
+    return executable
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/opt/facehall/facehall-desktop", '"/opt/facehall/facehall-desktop"'),
+        ("/home/a b/x", '"/home/a b/x"'),
+        # quoting escapes " ` $ \ with a backslash; the string value then doubles backslashes
+        ('/p/a"b`c$d\\e/x', '"/p/a\\\\"b\\\\`c\\\\$d\\\\\\\\e/x"'),
+        ("/p/100%/x", '"/p/100%%/x"'),
+    ],
+)
+def test_the_launcher_quotes_its_program(path: str, expected: str) -> None:
+    assert desktop.exec_value(Path(path)) == expected
+
+
+def test_the_launcher_refuses_a_path_with_a_line_break() -> None:
+    with pytest.raises(ValueError, match="line breaks"):
+        desktop.exec_value(Path("/p/a\nb/x"))
+
+
+def test_the_launcher_is_a_valid_desktop_entry(tmp_path: Path) -> None:
+    validate = shutil.which("desktop-file-validate")
+    if validate is None:
+        pytest.skip("desktop-file-validate is not installed")
+    entry = tmp_path / "facehall-desktop.desktop"
+    entry.write_text(desktop.launcher_entry(Path('/opt/my "apps"/$x/facehall-desktop')))
+    result = subprocess.run([validate, str(entry)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0 and not result.stdout.strip(), result.stdout
+
+
+def test_the_built_app_installs_and_removes_its_launcher(
+    built: Path, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    entry = home / "data/applications/facehall-desktop.desktop"
+    icon = home / "data/icons/hicolor/512x512/apps/facehall-desktop.png"
+    assert desktop.launcher_files() == (entry, icon)
+    assert desktop.main(["--install-launcher"]) == 0
+    lines = entry.read_text().splitlines()
+    assert lines[0] == "[Desktop Entry]"
+    assert f'Exec="{built}"' in lines and f"TryExec={built}" in lines
+    assert "Icon=facehall-desktop" in lines and "StartupWMClass=facehall-desktop" in lines
+    assert icon.read_bytes() == b"png"
+    assert f"written: {entry}" in capsys.readouterr().out
+    assert desktop.main(["--install-launcher"]) == 0  # again, e.g. after moving the folder
+    assert desktop.main(["--remove-launcher"]) == 0
+    assert not entry.exists() and not icon.exists()
+    assert desktop.main(["--remove-launcher"]) == 0
+    assert "no launcher to remove" in capsys.readouterr().out
+
+
+def test_only_the_built_app_on_linux_writes_a_launcher(
+    built: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("sys.platform", "darwin")
+    with pytest.raises(RuntimeError, match="facehall.app"):
+        desktop.install_launcher()
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("sys.frozen", False)
+    assert desktop.main(["--install-launcher"]) == 2
+    assert "only the built app" in caplog.text
+    assert not desktop.launcher_files()[0].exists()
+
+
+def test_the_window_icon(built: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert desktop.app_icon() == built.parent / "_internal" / "icon.png"
+    monkeypatch.setattr("sys.frozen", False)
+    monkeypatch.chdir(Path(__file__).parents[1])
+    assert desktop.app_icon() == Path("desktop/icon.png")  # running from the source
 
 
 # --- the server and the self-check ---------------------------------------------------------
@@ -366,14 +457,6 @@ def test_the_build_script_paths(build_script: ModuleType, monkeypatch: pytest.Mo
     assert build_script.env_python(Path("env")) == Path("env/bin/python")
     assert build_script.executable(Path("dist")) == Path("dist/facehall-desktop/facehall-desktop")
     assert build_script.YUNET_FILE == YUNET_FILE
-
-
-def test_the_linux_launcher(build_script: ModuleType) -> None:
-    entry = build_script.launcher_entry(Path("/opt/app/facehall-desktop"), Path("/opt/icon.png"))
-    lines = entry.splitlines()
-    assert lines[0] == "[Desktop Entry]"
-    assert 'Exec="/opt/app/facehall-desktop"' in lines and "Icon=/opt/icon.png" in lines
-    assert "Terminal=false" in lines
 
 
 def test_the_build_size_counts_links_once(build_script: ModuleType, tmp_path: Path) -> None:

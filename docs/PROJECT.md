@@ -1985,6 +1985,11 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **Checked** on this machine: the full flow from the source, driven by a script (offscreen Qt,
     English and Ukrainian); the built app's `--self-check`, offscreen (1.1 s) and in a window on
     Wayland. Windows and macOS: not built.
+  - **Used by hand** on 2026-11-30, the build of `main` (`8df802a`) with the reference ONNX
+    models in `~/.local/share/facehall/models`, on Ubuntu's GNOME Shell 50.1 (Wayland): the
+    system file dialog opened from the page and chose the photos; 4 photos at ×8 were enhanced
+    and written; the viewer compared them; the window closed without errors. The user found
+    nothing wrong.
 
 ## 10. Roadmap and progress
 
@@ -2288,8 +2293,8 @@ Closed:
   Safari were not tried (PR 5.6).
 - The desktop app (D45) was built and checked on this Linux machine only. The Windows
   (WebView2, pythonnet) and macOS (WKWebView, pyobjc) code paths and their PyInstaller builds
-  have never run, and the native file dialog was answered by a script, not used by hand on the
-  desktop. A new build should be run with `--self-check` first.
+  have never run. On Linux the native file dialog was used by hand on GNOME (Wayland) only, not
+  on other desktops. A new build should be run with `--self-check` first.
 - The Linux build is 727 MB, almost all of it Qt WebEngine (Chromium, 204 MB in one library),
   OpenCV and ONNX Runtime. It drops QML and unused Qt modules by name (D45); a PySide6 update
   that moves a needed piece into one of those names would break the window, which

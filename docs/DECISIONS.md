@@ -2957,3 +2957,9 @@ PSNR-Y / LPIPS / ID similarity / NME on the synthetic levels.
   - the Windows and macOS builds;
   - a native dialog used by hand on the desktop. Offscreen, Qt shows its own dialog; on GNOME it
     may use the desktop portal or GTK's.
+
+**Used by hand** (2026-11-30, after the merge): the build of `8df802a` with the reference ONNX
+models, on GNOME Shell 50.1 (Wayland). The system file dialog opened from the page and chose the
+photos, 4 photos were enhanced at ×8, the viewer compared them and the window closed without
+errors; the user found nothing wrong. This settles the second "not checked" point above for
+GNOME; the Windows and macOS builds stay unverified.

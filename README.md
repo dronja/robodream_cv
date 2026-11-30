@@ -211,6 +211,9 @@ three levels. **PSNR-Y** (dB, higher is better) / **LPIPS** (lower is better) / 
 - **Identity is the hard part:** at ×4 the ID similarity stays below a bicubic upscale on every
   level (within 0.002 on heavy inputs). At ×8 it is above it from light inputs on, but low in
   absolute terms: the output face is mostly invented.
+- **The features stay in place:** the landmark error (NME: how far the eyes, nose tip and mouth
+  corners move, over the eye distance) on light inputs is 0.056 at ×4 and 0.076 at ×8, against
+  0.084 and 0.172 for a bicubic upscale (`docs/DECISIONS.md`, D42).
 
 ### End to end in a picture
 
@@ -306,7 +309,7 @@ baselines (`docs/RESULTS.md`), and the SRGAN result most likely came from its tr
 
 - A prior-guided model (coarse SR → facial landmarks or parsing → fine SR, as in FSRNet), for
   better identity at ×8.
-- A landmark error metric (NME) and a skin-tone subgroup.
+- A skin-tone subgroup in the evaluation.
 - Faster face detection, which takes most of the time of a larger photo.
 
 ---

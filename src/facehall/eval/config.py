@@ -16,6 +16,8 @@ class MetricsConfig:
     lpips: str = "alex"  # LPIPS backbone (LPIPS_NETS); "" disables LPIPS
     identity: str = ""  # path of the recognition model (ONNX); "" disables ID similarity
     identity_threads: int = 0  # CPU threads for the recognition model; 0: ONNX Runtime default
+    landmarks: str = ""  # path of the YuNet weights for the landmark error (NME, D42); "": off
+    landmark_threshold: float = 0.3  # YuNet score above which a detection counts for the NME
 
 
 @dataclass
@@ -53,6 +55,10 @@ def validate_eval(config: EvalConfig) -> None:
             raise ValueError(f"inputs_sha256.{split} must be a lowercase sha256, got {digest!r}")
     if config.metrics.lpips:
         require_choice(config.metrics.lpips, LPIPS_NETS, "LPIPS network")
+    if not 0.0 <= config.metrics.landmark_threshold <= 1.0:
+        raise ValueError(
+            f"metrics.landmark_threshold must be in [0, 1], got {config.metrics.landmark_threshold}"
+        )
     for name, value, lowest in (
         ("batch_size", config.batch_size, 1),
         ("workers", config.workers, 0),

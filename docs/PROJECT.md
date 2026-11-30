@@ -1,7 +1,7 @@
 # facehall — project overview
 
 > **Single source of truth** for facts, current state, environment, data and the work plan.
-> Last updated: **2026-11-27**.
+> Last updated: **2026-11-30**.
 >
 > - Rules of work and product requirements: [`CLAUDE.md`](../CLAUDE.md) (it imports this file).
 > - Decisions with dates and reasons: [`DECISIONS.md`](DECISIONS.md).
@@ -42,7 +42,7 @@
 
 ## 2. Status snapshot
 
-As of 2026-11-27:
+As of 2026-11-30:
 
 - **Phase 0 (repository hygiene): done.** Merged into `main` via PR #3 on 2026-11-23 (merge
   commit `0ac43f9`), CI green.
@@ -94,7 +94,13 @@ As of 2026-11-27:
   - Merged: PR 3.10 (×8 identity weight raised to compensate the perceptual term; PR #27,
     `34f0a89`). Result: no weight meets the val rule either (§9).
   - By its "done when" criterion, Phase 3 is met: both references passed the gate (D25, D29).
-    The remaining items (prior-guided model, NME, skin tone) come later (D30).
+    The remaining items (prior-guided model, NME, skin tone) came after Phase 4 (D30).
+  - Resumed on 2026-11-27 in the order the user chose: NME, then skin tone, then the
+    prior-guided model at ×8.
+  - PR 3.11 (landmark error, NME, D42; in review; branch `feat/nme`): every model re-evaluated,
+    and an NME check in the gate. Result: every trained model moves the landmarks less than a
+    bicubic upscale. The models with patterns or invented detail (PR 3.3, ESRGAN) move them
+    more than their L1 starts. No earlier gate verdict changes (§9).
 - **Phase 4 (inference pipeline): done** on 2026-11-27 (D30).
   - Merged: PR 4.1 (face detection with five landmarks: YuNet, D31; PR #28, `558fdd1`).
     Result: an upscale by the model scale finds 95–99% of faces of the model input size, but
@@ -156,12 +162,12 @@ As of 2026-11-27:
     confirmation; there is no GitHub release.
 - **User guide** `docs/USAGE.md`: every command and option, checked against the code and one
   real run (PR #44, `4f17d5d`).
-- **Web interface** `facehall ui` (PR 5.6, in review; branch `feat/ui`; D41): Material Design 3,
+- **Web interface** `facehall ui` (PR 5.6, PR #45, `4fffb17`; D41): Material Design 3,
   English and Ukrainian. It chooses photos, videos and folders on this computer, runs the
   enhancement in a queue, compares each result with its original and writes the outputs to a
   folder per run (§9).
-- **All phases of the plan are done.** What remains is optional: the rest of Phase 3
-  (prior-guided model, NME, skin tone; D30), H.264/H.265 degradations (Phase 2), and the
+- **All phases of the plan are done.** What remains is optional: the rest of Phase 3 (skin
+  tone and the prior-guided model; NME is PR 3.11), H.264/H.265 degradations (Phase 2), and the
   detection speed-ups proposed in §11.
 - **Scope:** the product is used locally only, with no production deployment (D13).
 - Legacy weights are still tracked in `legacy/`; uploading them to GitHub Releases needs a separate
@@ -220,6 +226,7 @@ robodream_cv/
 │   │                          # gate.py (quality gate, D23, D26, D28),
 │   │                          # spectrum.py (periodic-pattern check, D28),
 │   │                          # detection.py (detection and alignment measures, D31),
+│   │                          # landmarks.py (NME of five YuNet points, D42),
 │   │                          # endtoend.py (pipeline on synthetic scenes, PR 4.2),
 │   │                          # temporal.py (flicker on synthetic clips, PR 4.5)
 │   ├── pipeline.py            # end-to-end inference: detect, align, restore, paste back (PR 4.2);
@@ -510,6 +517,7 @@ The authoritative log, with reasons, is [`DECISIONS.md`](DECISIONS.md).
 | — | ONNX Runtime telemetry off: `ORT_DISABLE_TELEMETRY=1` set by facehall on import and by the images (`DECISIONS.md`, PR 5.4) |
 | — | Docker images: `python:3.12.14-slim`, dependency groups from `uv.lock`, no weights inside, non-root, port on the host's 127.0.0.1 (`DECISIONS.md`, PR 5.4) |
 | D41 | Web interface `facehall ui`: Material Design 3 by hand (no framework, no CDN), English and Ukrainian, local paths instead of uploads, 127.0.0.1 with a session key; the models of `facehall enhance` |
+| D42 | Landmark error (NME) in every synthetic evaluation: five YuNet points on SR against YuNet on HR, over the annotated eye distance; images without a face counted, not scored |
 
 ## 8. Licenses — status
 
@@ -1367,6 +1375,40 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
   - **Consequence:** at ×8 the gate's ID rule does not allow the perceptual term with these
     losses. Better ×8 identity has to come from elsewhere (the prior-guided model), or the gate
     has to change (the user's decision).
+- **Landmark error, NME (PR 3.11, in review).** Decision, calibration, the full table and the
+  gate rule in `DECISIONS.md` (D42).
+  - **Measure** (`facehall.eval.landmarks`):
+    - YuNet (D31) finds the five points in the SR crop and in the HR crop, at 128 px and score
+      threshold 0.3;
+    - the NME is their mean distance over the annotated eye distance in the HR crop;
+    - against YuNet on HR, not the CelebA points: YuNet's convention is 0.094 of the eye
+      distance away from them.
+  - **Calibration** on HR crops: JPEG quality 95 gives 0.009, a Gaussian blur of 1 px 0.037, and
+    a shift by 1 px 0.051 (YuNet follows it by 0.96 px).
+  - **In every synthetic evaluation:** `nme` per image, NaN where no face was found;
+    `metrics.json` counts those (`missing`). About 0.6 ms per crop; an evaluation takes about
+    179 s instead of 155 s.
+  - **Re-evaluation:** all 72 pairs of model and synthetic test protocol, from commit
+    `2db53ff`. Every earlier metric reproduced exactly. NME on light (×4 / ×8):
+
+    | Model | ×4 | ×8 |
+    |---|---|---|
+    | bicubic upscale | 0.0841 | 0.1717 |
+    | L1 (`srresnet_x{4,8}`) | 0.0562 | 0.0745 |
+    | identity, PR 3.3 | 0.0617 | 0.0881 |
+    | ESRGAN recipe | 0.0630 | 0.0841 |
+    | reference | 0.0555 | 0.0755 |
+
+  - **Observations:**
+    - every trained model moves the landmarks less than a bicubic upscale, whose blur also
+      hides faces from the detector (1,153 of 19,961 at ×8 heavy);
+    - the PR 3.3 models raise ID similarity and move the landmarks: their stripe pattern
+      (D24) seen from another side;
+    - the ESRGAN recipe has the lowest NME at ×8 heavy and the lowest ID: a well-shaped face
+      can still be another person's.
+  - **Gate:** on light and medium, NME at most the reference's plus 0.002 and at most 0.1% of the
+    images more without a face (`nme_rise`, `nme_missing`). Replayed on every earlier pair: no
+    verdict changes; NME adds a failure only where a model already failed.
 
 ### Phase 4
 
@@ -1769,7 +1811,7 @@ The agreed approach. Details are fixed in the corresponding PRs. Phase 1 first, 
       - It parallelises poorly: 1.7–1.8× faster on 32 threads than on one. A container limited
         to 4 cores is at most 8% slower than the full machine.
     - **PNG encoding** of the 133 MP answer to an ×8 frame takes 1.7 s; JPEG takes 0.25 s.
-- **The web interface (PR 5.6, in review).** Decision, defaults and reasons in `DECISIONS.md`
+- **The web interface (PR 5.6, done).** Decision, defaults and reasons in `DECISIONS.md`
   (D41); the user's guide in `USAGE.md` §6.
   - **Command:** `facehall ui` serves a page on `127.0.0.1:8100` and opens it in the browser.
   - **The page** (`facehall.ui`, `static/`, about 110 kB in five files):
@@ -1907,7 +1949,8 @@ hundred images, 1–2 epochs, under 5 min) comes before every full run. Full tra
 - [ ] Prior-guided model (FSRNet-like: coarse SR → prior → fine SR). Landmark heatmaps come from
       the CelebA 5 points; parsing maps would need CelebAMask-HQ (non-commercial, separate
       decision); facial component loss
-- [ ] NME metric (landmark model; license verified)
+- [x] **PR 3.11** NME metric: five YuNet points (D31, MIT) on SR against HR, over the eye
+      distance (D42); every model re-evaluated on the synthetic protocols (§9)
 - [x] Quality-gate thresholds (D23) and the subgroup check for `Male` and `Young`
 - [ ] Skin-tone subgroup (D10)
 
@@ -2015,6 +2058,10 @@ Closed:
 - The licensing of the InsightFace recognition model is not fully clear (D18). If InsightFace
   requires a separate license for research use, the ID-similarity metric needs another model, and
   the published ID numbers must be recomputed.
+- The landmark error (D42) uses YuNet, which was trained on WIDER FACE photos, not on CelebA, and
+  finds five points only: brows, the face contour and the shape of the eyes are not measured.
+  Its mean skips images without a face found, so a model that hides faces is caught only by
+  the gate's `missing` check.
 - ID similarity is computed with a model that was itself trained on face photos; it measures
   closeness to the reference, not identity "recovery", and it may be biased across subgroups.
 - CI time on 2026-11-27 (PR #37), as two parallel jobs:
@@ -2147,7 +2194,8 @@ uv run facehall train --config configs/train/srresnet_id_perc_robust_x4.yaml   #
 uv run facehall train --resume runs/<id>                            # continue an interrupted run
 uv run python scripts/quality_gate.py --scale 4 --candidate <label> # quality gate (D23, D26, D28);
                                                # needs the light, medium and wider_real evals
-                                               # (light and medium from PR 3.7 on: spectrum)
+                                               # (light and medium from PR 3.7 on: spectrum;
+                                               # from PR 3.11 on: NME)
 uv run facehall train --config configs/train/fnet_x4.yaml           # full run (confirm first)
 uv run facehall train --config configs/train/fnet_x4.yaml --set train.batch_size=32 --set seed=1
 FACEHALL_DATA=/other/root uv run facehall train --config ...        # data root on another machine

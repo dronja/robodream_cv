@@ -7,6 +7,10 @@ synthetic protocols in ``configs/gate.yaml``, from their ``metrics.json`` files
 - have a lower LPIPS and a higher ID similarity than the reference (all images);
 - lose at most ``psnr_drop`` dB of PSNR-Y;
 - lose at most ``subgroup_id_drop`` of ID similarity in every subgroup of ``subgroups``;
+- with ``nme_rise`` set, have a landmark error (NME, D42) at most ``nme_rise`` above the
+  reference's, and miss at most ``nme_missing`` of the images more than the reference (images
+  where no face was found in SR or HR have no NME, so a model that hides faces could otherwise
+  lower its mean);
 - have a spectral peak ratio of at most ``spectral_peak`` (D28): the largest SR / HR power ratio
   at high frequencies (``facehall.eval.spectrum``), a check for periodic pixel patterns. The
   limit is absolute: models without a pattern stay below 1, whatever the reference.
@@ -41,6 +45,8 @@ class GateConfig:
     realworld: str = ""  # real-world protocol without "_x<scale>"; empty: no artifact check
     kid_stds: float = 2.0  # KID margin in standard deviations of the reference's KID
     spectral_peak: float = 0.0  # largest allowed spectral peak ratio (D28); 0: no check
+    nme_rise: float | None = None  # NME the candidate may add (D42); None: no check
+    nme_missing: float = 0.0  # fraction of the images the candidate may miss more (D42)
 
 
 @dataclass(frozen=True)
@@ -74,6 +80,8 @@ def check(
         raise ValueError(f"no reference model for x{scale} in the gate config")
     if config.kid_stds < 0 or config.spectral_peak < 0:
         raise ValueError("kid_stds and spectral_peak must not be negative")
+    if (config.nme_rise is not None and config.nme_rise < 0) or config.nme_missing < 0:
+        raise ValueError("nme_rise and nme_missing must not be negative")
 
     def pair(base: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
         protocol = f"{base}_x{scale}"
@@ -125,6 +133,8 @@ def protocol_checks(
             psnr[0] >= psnr[1] - config.psnr_drop,
         ),
     ]
+    if config.nme_rise is not None:
+        checks += nme_checks(config, protocol, new, old)
     for group in config.subgroups:
         ids = pair(group, "identity")
         limit = f">= reference - {config.subgroup_id_drop}"
@@ -143,6 +153,33 @@ def protocol_checks(
     return checks
 
 
+def nme_checks(
+    config: GateConfig, protocol: str, new: dict[str, Any], old: dict[str, Any]
+) -> list[Check]:
+    """The landmark error and its missing images against the reference (D42)."""
+    entries = []
+    for who, metrics in (("candidate", new), ("reference", old)):
+        entry = metrics["subsets"]["all"].get("nme")
+        if entry is None:
+            raise ValueError(f"{protocol}: the {who}'s metrics.json has no NME; evaluate it again")
+        entries.append(entry)
+    rise = config.nme_rise if config.nme_rise is not None else 0.0
+    nme = (float(entries[0]["mean"]), float(entries[1]["mean"]))
+    count = int(new["subsets"]["all"]["count"])
+    allowed = config.nme_missing * count
+    missing = (float(entries[0]["missing"]), float(entries[1]["missing"]))
+    return [
+        Check(protocol, "nme", *nme, f"<= reference + {rise:g}", nme[0] <= nme[1] + rise),
+        Check(
+            protocol,
+            "nme: missing",
+            *missing,
+            f"<= reference + {allowed:g}",
+            missing[0] <= missing[1] + allowed,
+        ),
+    ]
+
+
 def render(checks: list[Check], candidate: str, reference: str) -> str:
     passed = all(c.passed for c in checks)
     lines = [
@@ -153,8 +190,10 @@ def render(checks: list[Check], candidate: str, reference: str) -> str:
     ]
     for c in checks:
         result = "pass" if c.passed else "**fail**"
-        reference = "—" if math.isnan(c.reference) else f"{c.reference:.4f}"
+        digits = "{:.0f}" if c.name.endswith("missing") else "{:.4f}"
+        reference = "—" if math.isnan(c.reference) else digits.format(c.reference)
         lines.append(
-            f"| {c.protocol} | {c.name} | {c.candidate:.4f} | {reference} | {c.limit} | {result} |"
+            f"| {c.protocol} | {c.name} | {digits.format(c.candidate)} | {reference} | {c.limit} "
+            f"| {result} |"
         )
     return "\n".join(lines) + "\n"

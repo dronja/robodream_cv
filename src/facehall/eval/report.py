@@ -25,6 +25,7 @@ COLUMNS = (  # metric key, header, format, higher is better
     ("ssim_y", "SSIM-Y ↑", "{:.4f}", True),
     ("lpips", "LPIPS ↓", "{:.4f}", False),
     ("identity", "ID sim ↑", "{:.4f}", True),
+    ("nme", "NME ↓", "{:.4f}", False),
 )
 LEVELS = ("bicubic", "light", "medium", "heavy")  # column order; other levels follow by name
 RUN_STAMP = re.compile(r"-\d{8}-\d{6}$")  # the timestamp suffix of a run directory name
@@ -71,6 +72,9 @@ def render(summaries: list[dict[str, Any]], *, split: str = "test") -> str:
         "> Protocols: `configs/eval/*.yaml`. Metric definitions: `facehall.eval.metrics` and",
         "> `docs/DECISIONS.md` (D18, evaluation protocol). SR outputs are rounded to 8-bit levels",
         "> before scoring. ID sim is the cosine similarity of ArcFace embeddings of SR and HR.",
+        "> NME is the error of five YuNet landmarks on SR against those on HR, over the eye",
+        "> distance (D42); its mean skips images without a face found in SR or HR (counted as",
+        "> `missing` in `metrics.json`); — where a model was evaluated before the metric existed.",
         "> Comparison grids show CelebA faces and are kept local (D19).",
         "",
         "These numbers describe how close a reconstruction is to the reference photo. A high",
@@ -109,7 +113,7 @@ def render(summaries: list[dict[str, Any]], *, split: str = "test") -> str:
             )
         lines += [
             "",
-            "Subsets (PSNR-Y / LPIPS / ID sim):",
+            "Subsets (PSNR-Y / LPIPS / ID sim / NME):",
             "",
             "| Subset | Images | " + " | ".join(short_label(s) for s in rows) + " |",
             "|---|---:|" + "---|" * len(rows),
@@ -230,7 +234,7 @@ def level_summary(summaries: list[dict[str, Any]], scale: int) -> list[str]:
         "",
         f"## Summary by degradation level — ×{scale}",
         "",
-        "PSNR-Y / LPIPS / ID sim on all images of each protocol.",
+        "PSNR-Y / LPIPS / ID sim / NME on all images of each protocol.",
         "",
         "| Model | " + " | ".join(levels) + " |",
         "|---|" + "---|" * len(levels),
@@ -248,7 +252,7 @@ def cell(stats: dict[str, Any], key: str, fmt: str) -> str:
 
 def compact(stats: dict[str, Any]) -> str:
     parts = [cell(stats, key, fmt) for key, fmt in (("psnr_y", "{:.2f}"), ("lpips", "{:.3f}"))]
-    return " / ".join([*parts, cell(stats, "identity", "{:.3f}")])
+    return " / ".join([*parts, cell(stats, "identity", "{:.3f}"), cell(stats, "nme", "{:.3f}")])
 
 
 def comparison_grid(summaries: list[dict[str, Any]], protocol: str, split: str) -> Image.Image:

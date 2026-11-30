@@ -144,6 +144,9 @@ Both models start from an L1 model of the same architecture (PR 3.1), then are f
     D18) of the output and the original. This model is not the one the identity loss used.
     On CelebA val faces of 60 identities, same-person pairs score 0.565 on average and
     different people 0.015.
+  - **NME** (landmark error, D42): the mean distance between the five points (eyes, nose tip,
+    mouth corners) that the YuNet detector finds in the output and in the original, over the
+    eye distance. It shows whether the facial features moved; lower is better.
 - **Real low-resolution photos:** WIDER FACE faces that are natively that small (D20), 8,645 at
   ×4 and 2,172 at ×8, with no reference. FID and KID against real CelebA faces.
 - **End to end:** 1,000 synthetic scenes of CelebA **val** faces in a larger image, with
@@ -178,6 +181,20 @@ better, for LPIPS lower:
   0.002 on heavy ones. The model sharpens the face, but part of what it adds is not the person's.
 - **Identity, ×8:** about equal to a bicubic upscale on clean inputs and above it on degraded
   ones. In absolute terms it is low: from 16 px the output face is mostly invented.
+- **Landmark error, NME** (D42, measured 2026-11-27); images where the detector found no face
+  are left out of the mean and counted in brackets:
+
+  | Input level | ×4 bicubic upscale | ×4 model | ×8 bicubic upscale | ×8 model |
+  |---|---|---|---|---|
+  | bicubic | 0.0658 (2) | 0.0463 (2) | 0.1210 (14) | 0.0681 (2) |
+  | light | 0.0841 (5) | 0.0555 (2) | 0.1717 (45) | 0.0755 (3) |
+  | medium | 0.1144 (10) | 0.0628 (2) | 0.2525 (205) | 0.0837 (2) |
+  | heavy | 0.1683 (74) | 0.0714 (2) | 0.4378 (1,153) | 0.1008 (6) |
+
+  Both models keep the facial landmarks much closer to the original's than a bicubic upscale,
+  whose blur also hides faces from the detector. A low NME says the features are in place, not
+  that the face is the person's: the ESRGAN recipe (rejected) had the lowest NME at ×8 heavy and
+  the lowest ID similarity.
 - **Artifact checks** (PR 3.7, 3.8): the spectral peak, which detects periodic patterns, is
   0.34 / 0.43 on light / medium at ×4 and 0.12 / 0.12 at ×8, below the gate limit of 1.0
   (D28). Models with a visible pattern scored 2.3 or more.
@@ -296,7 +313,8 @@ On a Ryzen 9 9950X with an RTX 6000 Ada, a small photo with one face takes 18 ms
   lighting, age range and skin tones.
 - **The metrics themselves:** ID similarity comes from a recognition model trained on face
   photos, which may be biased across subgroups; FID and KID reward invention (§7.5).
-- **Not measured:** landmark accuracy of the outputs (NME), skin tone, real videos.
+- **Not measured:** skin tone, real videos. The landmark error covers five points only (eyes,
+  nose tip, mouth corners), not the brows, the eye shape or the face contour.
 
 ## 9. Licenses and third-party components
 
@@ -307,7 +325,7 @@ Full record: [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 | CelebA | training and test data | non-commercial research only; no redistribution |
 | VGG19 (torchvision, ImageNet) | perceptual loss, ×4 | ImageNet terms, *needs verification* |
 | facenet, VGGFace2 weights (facenet-pytorch) | identity loss | code MIT; the weights state no license; VGGFace2 terms *need verification* |
-| YuNet (OpenCV Zoo) | face detection in the pipeline | MIT; trained on WIDER FACE, *needs verification* whether those terms bind it |
+| YuNet (OpenCV Zoo) | face detection in the pipeline; the NME metric | MIT; trained on WIDER FACE, *needs verification* whether those terms bind it |
 | InsightFace `buffalo_l` | ID similarity metric only | non-commercial research (D18) |
 | WIDER FACE and RetinaFace landmarks | real-world test only | CC BY-NC-ND 4.0; non-commercial research |
 

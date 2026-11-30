@@ -1,8 +1,8 @@
 # Using facehall
 
 > A practical guide to facehall 0.1.0 and the `main` branch after it: installation, models,
-> photos, videos, the web interface, the REST API, the Docker images, configuration and
-> troubleshooting. Last updated: **2026-11-27**.
+> photos, videos, the web interface, the desktop app, the REST API, the Docker images,
+> configuration and troubleshooting. Last updated: **2026-11-30**.
 >
 > - What the models are, how well they work and their limits: [`MODEL_CARD.md`](MODEL_CARD.md).
 > - Training, evaluation and every command of the project: [`PROJECT.md`](PROJECT.md) §12.
@@ -20,11 +20,12 @@ AI-enhanced. Use is limited to non-commercial research (`MODEL_CARD.md` §2–3)
 4. [Photos](#4-photos)
 5. [Videos](#5-videos)
 6. [The web interface](#6-the-web-interface)
-7. [Reading the marks](#7-reading-the-marks)
-8. [The REST API](#8-the-rest-api)
-9. [Docker](#9-docker)
-10. [Configuration](#10-configuration)
-11. [Troubleshooting](#11-troubleshooting)
+7. [The desktop app](#7-the-desktop-app)
+8. [Reading the marks](#8-reading-the-marks)
+9. [The REST API](#9-the-rest-api)
+10. [Docker](#10-docker)
+11. [Configuration](#11-configuration)
+12. [Troubleshooting](#12-troubleshooting)
 
 ## 1. What you need
 
@@ -37,6 +38,7 @@ AI-enhanced. Use is limited to non-commercial research (`MODEL_CARD.md` §2–3)
 | NVIDIA GPU | optional | Faster restoration only (see [§4.6](#46-speed)). The PyTorch build needs a driver for CUDA 13.2 |
 | `ffmpeg` | videos only | e.g. `sudo apt install ffmpeg` |
 | Docker | the images only | plus the NVIDIA Container Toolkit for the GPU image |
+| About 3 GB of disk | the desktop app only | its build environment (1.1 GB) and the built app (0.7 GB on Linux); no PyTorch ([§7](#7-the-desktop-app)) |
 
 ## 2. Install
 
@@ -200,7 +202,7 @@ uv run facehall enhance photo.jpg -o out.png --scale 4 --landmarks 124,88,132,88
 | `--set detector.score_threshold=0.9` | fewer false faces, but more faces missed (default 0.8) |
 | `--set models.backend=onnx` | use `models/x4.onnx` / `x8.onnx` instead of the checkpoints (no PyTorch) |
 | `--ckpt FILE` | any model: a checkpoint (`.safetensors`) or an ONNX export (`.onnx`) |
-| `--pipeline FILE` | your own pipeline config ([§10](#10-configuration)) |
+| `--pipeline FILE` | your own pipeline config ([§11](#11-configuration)) |
 
 On ONNX, `--device cuda` needs `onnxruntime-gpu` instead of `onnxruntime` in the environment.
 
@@ -211,7 +213,7 @@ Look at every output before you use it:
   especially at ×8.
 - **False faces:** a face may be drawn on a texture (a tie, a button, printed letters). On real
   photos, about 3% (×4) and 15% (×8) of the restored detections were not faces.
-- **The record** lists each restored region ([§7](#7-reading-the-marks)).
+- **The record** lists each restored region ([§8](#8-reading-the-marks)).
 
 ### 4.6 Speed
 
@@ -238,7 +240,7 @@ uv run facehall enhance videos/ -o out/ --scale 8 --video-format mkv
 - **Expect flicker:** the restored faces flicker more than the input, even with perfect
   landmarks.
 - **Speed:** about 8 frames/s for 640 × 360 at ×4 with about 60 faces per frame (RTX 6000 Ada).
-- **Settings:** `video` in the pipeline config ([§10](#10-configuration)), for example
+- **Settings:** `video` in the pipeline config ([§11](#11-configuration)), for example
   `--set video.crf=23` for smaller files or `--set video.audio=false`.
 
 ## 6. The web interface
@@ -285,9 +287,9 @@ computer only; nothing is uploaded anywhere.
 
 **Details:**
 
-- **Outputs** are the same files, with the same marks ([§7](#7-reading-the-marks)), as those of
+- **Outputs** are the same files, with the same marks ([§8](#8-reading-the-marks)), as those of
   `facehall enhance`. The default folder is `Pictures/facehall` in your home folder (`ui.output`
-  in [§10](#10-configuration)).
+  in [§11](#11-configuration)).
 - **Models:** those of `facehall enhance` ([§3](#3-get-the-models)): the checkpoints by default,
   or the ONNX exports with `--set models.backend=onnx`. A scale without a model is greyed out.
   A model is loaded when a run first needs it and then kept, so the first run of a scale starts
@@ -309,9 +311,99 @@ computer only; nothing is uploaded anywhere.
 | `--host`, `--port` | the address, `127.0.0.1:8100` by default (`ui.host`, `ui.port`) |
 | `--device` | `auto`, `cpu` or `cuda`, as in [§4.4](#44-options) |
 | `--no-browser` | only print the address |
-| `--pipeline FILE`, `--set KEY=VALUE` | the pipeline config and changes to it ([§10](#10-configuration)) |
+| `--pipeline FILE`, `--set KEY=VALUE` | the pipeline config and changes to it ([§11](#11-configuration)) |
 
-## 7. Reading the marks
+## 7. The desktop app
+
+*New after release 0.1.0: on the `main` branch, not yet released. Built and checked on Linux
+only: the Windows and macOS builds have not been tried yet.*
+
+The page of the web interface ([§6](#6-the-web-interface)) in a window of its own, for
+**photos only**: no browser, no terminal, no videos. It restores faces with the ONNX models
+([§3.3](#33-onnx-exports)) on the CPU and needs neither PyTorch nor a GPU.
+
+### 7.1 Build it
+
+On the system it is for (PyInstaller builds for the system it runs on), inside the repository:
+
+```bash
+uv run --no-project scripts/build_desktop.py           # builds dist/facehall-desktop/
+uv run --no-project scripts/build_desktop.py --check   # builds, then checks the build
+uv run --no-project scripts/build_desktop.py --run     # runs the app from the source, no build
+```
+
+- The first build installs the app's own environment, `.venv-desktop` (about 1.1 GB, without
+  PyTorch); later builds take seconds. `--no-project` keeps uv from installing the project's
+  PyTorch environment for the script.
+- The result is the folder `dist/facehall-desktop/` with the program `facehall-desktop`
+  (`facehall-desktop.exe` on Windows; on macOS also `dist/facehall.app`). It is about 730 MB on
+  Linux, most of it the window's web engine. Keep the folder together; copy or move it whole.
+- On Linux, `facehall-desktop.desktop` in that folder is a launcher: copy it to
+  `~/.local/share/applications/` to find facehall in the desktop's menu.
+- The YuNet face detector is built in: from `FACEHALL_WEIGHTS` ([§3.1](#31-the-face-detector)),
+  or downloaded and checked against its pinned sha256. `--yunet FILE` names another copy.
+- The window: Qt WebEngine on Linux (in the build), Microsoft Edge WebView2 on Windows, which
+  must be installed, and the system's WebKit on macOS. The macOS app is not signed, so macOS
+  asks before opening it the first time.
+
+### 7.2 Give it the models
+
+The models are not built in. Export them ([§3.3](#33-onnx-exports)) and copy `x4.onnx` and
+`x8.onnx` into the app's models folder:
+
+| System | Models folder |
+|---|---|
+| Linux | `~/.local/share/facehall/models` (`$XDG_DATA_HOME/facehall/models` if set) |
+| Windows | `%LOCALAPPDATA%\facehall\models` |
+| macOS | `~/Library/Application Support/facehall/models` |
+
+```bash
+mkdir -p ~/.local/share/facehall/models
+cp models/x4.onnx models/x8.onnx ~/.local/share/facehall/models/
+```
+
+Or set `FACEHALL_MODELS` to another folder. Start the app again after adding a model: a scale
+without its model is greyed out, and the page names the folder it is looked for in.
+
+### 7.3 Use it
+
+Start `facehall-desktop` (or the launcher). The page works as in [§6](#6-the-web-interface),
+with these differences:
+
+- **Photos only:** a chosen folder brings its photos, subfolders included; videos are left out.
+- **Dialogs:** *Choose files*, *Choose a folder* and the output folder's button open the
+  system's file dialogs.
+- **No download button:** the results are in the output folder already; the folder button of a
+  run opens it.
+- **Closing the window during a run** asks first, then cancels the run. The app waits up to
+  10 s for the photo in progress; one that takes longer is not written.
+- **Settings and language** are kept between starts. The language follows the system's (English
+  or Ukrainian) until you switch it in the top bar.
+- **Speed:** the restoration runs on the CPU, as `facehall enhance` does with
+  `--set models.backend=onnx --device cpu`.
+
+**Details:**
+
+- **Outputs and marks** are those of `facehall enhance` ([§8](#8-reading-the-marks)), by
+  default in `Pictures/facehall` in your home folder.
+- **Access:** the app's page is served on `127.0.0.1:8101` for its own window only, with a
+  session key per start. If another program holds the port, the app takes a free one, and the
+  settings are not found for that start.
+- **The app's folder** (the parent of the models folder) also holds `webview/`, the window's
+  storage with the page's settings, and on Windows `desktop.log`. Elsewhere the log goes to the
+  terminal, if there is one. It holds no file names, paths or pixels.
+
+| Option | Meaning |
+|---|---|
+| `--self-check` | open the window, check the page, every model and the detector, then close; exit code 0 if everything works. Run it first on a new machine |
+| `--set KEY=VALUE`, `--pipeline FILE` | the pipeline config and changes to it ([§11](#11-configuration)) |
+| `--gui NAME` | pywebview's window backend (`qt` on Linux by default) |
+| `--debug` | with the window's web inspector |
+| `--version` | the version |
+
+With `build_desktop.py --run`, the app's options follow `--`, e.g. `--run -- --debug`.
+
+## 8. Reading the marks
 
 Every output says that it is AI-enhanced:
 
@@ -342,7 +434,7 @@ print(json.dumps(marking.read_record(sys.argv[1]), indent=1))" out.png
 The `model.sha256` and `model.onnx_sha256` values identify the model version
 (`MODEL_CARD.md` §12). Re-encoding the image in another program may drop the marks.
 
-## 8. The REST API
+## 9. The REST API
 
 ```bash
 uv run facehall serve                      # http://127.0.0.1:8000, both scales, ONNX models
@@ -355,7 +447,7 @@ uv run facehall serve --scale 4 --port 9000 --device cpu
   it can send photos, and the service only logs a warning.
 - **Try it by hand:** at `http://127.0.0.1:8000/docs`. That page loads its script from a CDN.
 
-### 8.1 Endpoints
+### 9.1 Endpoints
 
 | Endpoint | Answer |
 |---|---|
@@ -419,7 +511,7 @@ The limits are in `serve` of the pipeline config, for example `--set serve.queue
   boxes or face positions.
 - ONNX Runtime's and FastAPI's telemetry are off.
 
-## 9. Docker
+## 10. Docker
 
 Two images run the REST API without PyTorch: `facehall:cpu` (about 0.7 GB) and `facehall:gpu`
 (about 4.6 GB, CUDA through ONNX Runtime). They hold no weights: you mount them.
@@ -440,7 +532,7 @@ docker run --rm --gpus all -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp \
 
 - **Ports:** always publish the port on `127.0.0.1`, as above. Inside the container the service
   listens on all addresses, and it has no authentication.
-- **Use:** the same `curl` commands as in [§8](#8-the-rest-api), about a second (CPU) or two
+- **Use:** the same `curl` commands as in [§9](#9-the-rest-api), about a second (CPU) or two
   (GPU) after the start. Docker's own health check runs every 30 s, so `docker ps` shows
   `healthy` after the first check.
 - **GPU image:** needs `--gpus all` and the NVIDIA Container Toolkit. Without a GPU it stops at
@@ -450,7 +542,7 @@ docker run --rm --gpus all -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp \
 - **Self-check:** `uv run python scripts/smoke_image.py --image facehall:cpu --models models`.
   It checks the answer, the marks, the user and the logs.
 
-## 10. Configuration
+## 11. Configuration
 
 All settings are in `configs/pipeline/default.yaml`. Change one per command with
 `--set KEY=VALUE` (repeatable), or copy the file and pass `--pipeline my.yaml`.
@@ -467,7 +559,7 @@ All settings are in `configs/pipeline/default.yaml`. Change one per command with
 | `models.onnx_x4`, `models.onnx_x8` | `models/x4.onnx`, `models/x8.onnx` | ONNX files for `--scale` and `serve` |
 | `video.*` | see the file | tracking, codec (`libx264`, `libx265`), `crf`, `preset`, `audio` |
 | `serve.*` | see the file | host, port, scales, upload and output limits, queue, timeout |
-| `ui.*` | see the file | `facehall ui`: host, port, default output folder, preview sizes, `cache_mb` |
+| `ui.*` | see the file | `facehall ui`: host, port, default output folder, preview sizes, `cache_mb`; `desktop_port` of the desktop app |
 
 Environment variables:
 
@@ -475,11 +567,11 @@ Environment variables:
 |---|---|---|
 | `FACEHALL_WEIGHTS` | `/mnt/storage/AI/Face/weights` | third-party weights (YuNet and the training and metric networks) |
 | `FACEHALL_RUNS` | `runs` | the folder of the reference runs |
-| `FACEHALL_MODELS` | `models` | the folder of the ONNX exports |
+| `FACEHALL_MODELS` | `models` (the desktop app: its models folder, [§7.2](#72-give-it-the-models)) | the folder of the ONNX exports |
 | `FACEHALL_DATA` | `/mnt/storage/AI/Face` | datasets, for training and evaluation |
 | `ORT_DISABLE_TELEMETRY` | set to `1` by facehall | ONNX Runtime telemetry; an explicit value is kept |
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
@@ -493,8 +585,12 @@ Environment variables:
 | API answers 415 | Send the bytes: `curl --data-binary @photo.jpg`, not `-F` |
 | API answers 413 | A smaller photo, a smaller scale, or a higher `serve.max_output_pixels` (more memory) |
 | API answers 503 | Busy; retry later, or raise `serve.queue` |
-| Container: `Permission denied: /models/...` | Make the mounted files readable by uid 10001 ([§9](#9-docker)) |
+| Container: `Permission denied: /models/...` | Make the mounted files readable by uid 10001 ([§10](#10-docker)) |
 | GPU container stops at start | Run it with `--gpus all`; check the NVIDIA Container Toolkit |
 | Web page: "Open the address that facehall ui printed" | The address lacks the session key, or `facehall ui` was started again: open the address it printed last |
 | `facehall ui`: `address already in use` | Another `facehall ui` runs, or the port is taken: stop it or use `--port` |
 | Web page: a scale is greyed out | No model of that scale is found: [§3](#3-get-the-models) |
+| Desktop app: a scale is greyed out | No `x4.onnx` / `x8.onnx` in its models folder: [§7.2](#72-give-it-the-models), then start it again |
+| Desktop app: the window stays empty or does not open | Run `facehall-desktop --self-check` from a terminal and read its log; on Windows install the WebView2 Runtime |
+| Desktop app: the settings are gone | Another program held port 8101 at that start ([§7.3](#73-use-it)) |
+| `build_desktop.py`: `uv was not found` | Install uv ([§1](#1-what-you-need)) |

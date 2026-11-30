@@ -21,7 +21,7 @@ from facehall.pipeline import Enhancer, PipelineConfig
 from facehall.ui.app import Settings, create_app
 from facehall.ui.batches import Batches, Options
 
-__all__ = ["Batches", "Options", "Settings", "create_app", "run_ui"]
+__all__ = ["Batches", "Options", "Settings", "create_app", "prepare", "run_ui"]
 
 logger = logging.getLogger("facehall.ui")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -39,26 +39,20 @@ def open_when_listening(host: str, port: int, url: str, timeout: float = 10.0) -
     webbrowser.open(url)
 
 
-def run_ui(
-    *,
+def prepare(
+    config: PipelineConfig,
     pipeline: Path,
-    overrides: Sequence[str] = (),
-    host: str | None = None,
-    port: int | None = None,
-    device: str = "auto",
-    browser: bool = True,
-) -> int:
-    """The ``facehall ui`` command: serve the page until interrupted."""
-    import uvicorn
-
-    from facehall.config import load_config
+    device: str,
+    *,
+    videos: bool = True,
+    desktop: bool = False,
+) -> tuple[Batches, Settings]:
+    """The queue of batches and the page settings, shared by ``facehall ui`` and the desktop app
+    (``facehall.desktop``, D45). ``videos=False``: photos only."""
     from facehall.enhance import model_path
     from facehall.ui import media
 
-    config = load_config(pipeline, PipelineConfig, overrides)
     ui = config.ui
-    host = host or ui.host
-    port = port or ui.port
     # Outputs reach max_output_pixels (200 MP), beyond PIL's guard against decompression bombs.
     Image.MAX_IMAGE_PIXELS = max(Image.MAX_IMAGE_PIXELS or 0, config.max_output_pixels)
     warnings.simplefilter("ignore", Image.DecompressionBombWarning)
@@ -78,14 +72,39 @@ def run_ui(
         scales={s: available(s) for s in (4, 8)},
         backend=config.models.backend,
         device=device,
-        ffmpeg=shutil.which("ffmpeg") is not None,
+        ffmpeg=videos and shutil.which("ffmpeg") is not None,
+        videos=videos,
+        desktop=desktop,
+        models_folder=Path(config.models.path(4)).parent,
     )
     if not any(settings.scales.values()):
         logger.warning(
-            "no model found (%s, %s): see docs/USAGE.md §3",
+            "no model found (%s, %s): see docs/USAGE.md",
             config.models.path(4),
             config.models.path(8),
         )
+    return Batches(load, available, videos=videos), settings
+
+
+def run_ui(
+    *,
+    pipeline: Path,
+    overrides: Sequence[str] = (),
+    host: str | None = None,
+    port: int | None = None,
+    device: str = "auto",
+    browser: bool = True,
+) -> int:
+    """The ``facehall ui`` command: serve the page until interrupted."""
+    import uvicorn
+
+    from facehall.config import load_config
+
+    config = load_config(pipeline, PipelineConfig, overrides)
+    ui = config.ui
+    host = host or ui.host
+    port = port or ui.port
+    batches, settings = prepare(config, pipeline, device)
     if host not in LOOPBACK:
         logger.warning(
             "serving on %s: the token travels unencrypted over the network; the interface "
@@ -103,6 +122,6 @@ def run_ui(
                 target=open_when_listening, args=(host, port, url), daemon=True
             ).start()
 
-    app = create_app(Batches(load, available), settings, ui, token=token, on_start=started)
+    app = create_app(batches, settings, ui, token=token, on_start=started)
     uvicorn.run(app, host=host, port=port, access_log=False, server_header=False)
     return 0

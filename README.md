@@ -101,6 +101,18 @@ It runs locally only: the files are read from the disk, nothing is uploaded, and
 holds a session key. The page repeats that the faces are a plausible reconstruction
 ([`docs/USAGE.md`](docs/USAGE.md) §6).
 
+### A desktop app
+
+The same page in a window of its own, for photos only, without a browser, PyTorch or a GPU. It
+is built locally with PyInstaller and takes the ONNX models from its models folder:
+
+```bash
+uv run --no-project scripts/build_desktop.py --check   # dist/facehall-desktop/, then a self-check
+```
+
+Built and checked on Linux; the code for Windows and macOS is there, but those builds have not
+been tried ([`docs/USAGE.md`](docs/USAGE.md) §7).
+
 ### Exporting a model to ONNX
 
 ```bash

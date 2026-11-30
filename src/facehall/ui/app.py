@@ -24,6 +24,7 @@ import logging
 import secrets
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -75,6 +76,9 @@ class Settings:
     backend: str
     device: str
     ffmpeg: bool
+    videos: bool = True  # False in the desktop app: photos only (D45)
+    desktop: bool = False  # the page runs in the window of the desktop app
+    models_folder: Path | None = None  # where the desktop app looks for its models
 
 
 class BatchRequest(BaseModel):
@@ -91,6 +95,17 @@ class BatchRequest(BaseModel):
 
 class OpenRequest(BaseModel):
     path: str
+
+
+class ChooseRequest(BaseModel):
+    mode: Literal["files", "folder"]
+    start: str = ""  # the folder the dialog starts in (its nearest existing parent)
+    label: str = ""  # the name of the photo filter, in the page's language
+
+
+# The desktop app's native dialog (D45): (mode, start folder, filter label) -> the chosen paths,
+# empty when cancelled. It blocks until the user answers.
+Chooser = Callable[[str, Path, str], list[str]]
 
 
 def host_allowed(header: str, bound: str) -> bool:
@@ -114,8 +129,9 @@ def create_app(
     *,
     token: str,
     on_start: Callable[[], None] | None = None,
+    chooser: Chooser | None = None,
 ) -> FastAPI:
-    """The page and its API over a queue of batches."""
+    """The page and its API over a queue of batches; ``chooser``: native file dialogs."""
     if len(token) < 16:
         raise ValueError("the session token is too short")
     pictures = media.Pictures(config.cache_mb * 1024 * 1024)
@@ -186,13 +202,16 @@ def create_app(
             "notice": marking.NOTICE,
             "home": str(settings.home),
             "output": str(settings.output),
-            "places": media.places(settings.home),
+            "places": media.places(settings.home, videos=settings.videos),
             "scales": {str(s): ok for s, ok in sorted(settings.scales.items())},
             "backend": settings.backend,
             "device": settings.device,
             "ffmpeg": settings.ffmpeg,
+            "videos": settings.videos,
+            "desktop": settings.desktop,
+            "models_folder": str(settings.models_folder or ""),
             "image_formats": ["png", "jpg", "webp"],
-            "video_formats": ["mp4", "mkv", "mov"],
+            "video_formats": ["mp4", "mkv", "mov"] if settings.videos else [],
             "thumbnail_size": config.thumbnail_size,
             "preview_size": config.preview_size,
         }
@@ -200,7 +219,9 @@ def create_app(
     @app.get("/api/folder")
     def folder(path: str = "", hidden: bool = False) -> dict[str, Any]:
         try:
-            return media.listing(Path(path) if path else settings.home, hidden=hidden)
+            return media.listing(
+                Path(path) if path else settings.home, hidden=hidden, videos=settings.videos
+            )
         except FileNotFoundError as error:
             raise HTTPException(404, str(error)) from None
         except PermissionError:
@@ -210,7 +231,10 @@ def create_app(
 
     def picture(path: str) -> tuple[Path, media.Kind]:
         try:
-            return media.media_file(path)
+            found = media.media_file(path)
+            if found[1] == "video" and not settings.videos:
+                raise media.NotMedia(f"{found[0].name}: videos are not supported here")
+            return found
         except media.NotMedia as error:
             raise HTTPException(415, str(error)) from None
         except FileNotFoundError as error:
@@ -323,10 +347,36 @@ def create_app(
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
+                env=media.child_env(),
             )
         except OSError as error:
             raise HTTPException(501, f"cannot open the file manager: {error}") from None
         return Response(status_code=204)
+
+    choosing = threading.Lock()
+
+    @app.post("/api/choose")
+    def choose(request: ChooseRequest) -> dict[str, Any]:
+        """Photos or a folder chosen in the system's own dialog (the desktop app, D45)."""
+        if chooser is None:
+            raise HTTPException(404, "no native dialogs here")
+        if not choosing.acquire(blocking=False):
+            raise HTTPException(409, "a dialog is open already")
+        try:
+            start = media.nearest_folder(request.start, settings.home)
+            chosen = [Path(p) for p in chooser(request.mode, start, request.label or "Photos")]
+        finally:
+            choosing.release()
+        if request.mode == "folder":
+            folder = next((p for p in chosen if p.is_dir()), None)
+            return {"path": str(folder) if folder is not None else None}
+        return {
+            "entries": [
+                {"path": str(p), "name": p.name, "kind": "image"}
+                for p in chosen
+                if media.kind(p) == "image" and p.is_file()
+            ]
+        }
 
     app.state.batches = batches  # for the tests
     return app

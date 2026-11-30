@@ -45,6 +45,7 @@ serve:                       # facehall serve, the REST API (PR 5.3); its models
 ui:                          # facehall ui, the local web interface (D41); its models: models.*
   host: 127.0.0.1            # local use only (D13); a session token guards the API
   port: 8100
+  desktop_port: 8101         # the desktop app (D45): a fixed port keeps its window's settings
   output: ""                 # default output folder; empty: <Pictures>/facehall
   thumbnail_size: 160        # px, the longest side of the thumbnails in lists
   preview_size: 1600         # px, the longest side of a whole-image preview

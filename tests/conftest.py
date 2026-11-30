@@ -172,3 +172,22 @@ def write_real_crops(root: Path, crops: Sequence[dict[str, Any]]) -> Path:
 def make_realworld() -> Callable[[Path, Sequence[dict[str, Any]]], Path]:
     """``make_realworld(root, crops)`` writes a prepared real-world set to ``root``."""
     return write_real_crops
+
+
+@pytest.fixture(scope="session")
+def onnx_x4(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A tiny random x4 model exported to ONNX (``x4.onnx`` in a folder of its own)."""
+    from facehall.export import export_checkpoint
+    from facehall.models import build_model
+    from facehall.train.checkpoint import save_checkpoint
+    from facehall.train.config import experiment_to_dict, load_experiment
+
+    folder = tmp_path_factory.mktemp("models")
+    config = load_experiment(
+        "configs/train/srresnet_x4.yaml", ["model.residual_blocks=1", "model.channels=8"]
+    )
+    model = build_model(config.model, config.scale, config.data.hr_size // config.scale)
+    checkpoint = folder / "tiny-test" / "best.safetensors"
+    checkpoint.parent.mkdir()
+    save_checkpoint(checkpoint, model, {"config": experiment_to_dict(config), "run": "tiny-test"})
+    return export_checkpoint(checkpoint, folder / "x4.onnx").path

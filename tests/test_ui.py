@@ -1,4 +1,5 @@
-"""The web interface (``facehall ui``, D41): access, files, previews, batches and the page.
+"""The web interface (``facehall ui``, D41): access, files, previews, batches and the page; its
+photos-only mode and native dialogs for the desktop app (D45).
 
 A numpy stand-in for the model and a stub detector, so no GPU, weights or dataset.
 """
@@ -29,7 +30,14 @@ from facehall.pipeline import Enhancer, PipelineConfig, UiConfig
 from facehall.ui import Batches, Options, Settings, create_app
 from facehall.ui.app import host_allowed
 from facehall.ui.batches import run_folder
-from facehall.ui.media import Pictures, default_output, listing, places
+from facehall.ui.media import (
+    Pictures,
+    child_env,
+    default_output,
+    listing,
+    nearest_folder,
+    places,
+)
 
 STATIC = Path("src/facehall/ui/static")
 TOKEN = "t" * 32
@@ -542,3 +550,167 @@ def test_places_fall_back_to_the_usual_folder_names(
     assert default_output(tmp_path) == tmp_path / "Pictures" / "facehall"
     monkeypatch.setattr("facehall.ui.media.shutil.which", lambda _: None)
     assert default_output(tmp_path / "nowhere") == tmp_path / "nowhere" / "facehall"
+
+
+# --- photos only and native dialogs (the desktop app, D45) -------------------------------
+
+
+@pytest.fixture
+def desktop_ui(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, Path, list[tuple[str, Path, str]], list[list[str]]]]:
+    """The desktop app's server: photos only, and a stand-in for the native dialogs that records
+    its calls and gives the queued answers."""
+    monkeypatch.setattr("facehall.ui.media.shutil.which", lambda _: None)  # no xdg-user-dir
+    home = tmp_path / "home"
+    for name in ("Pictures", "Videos"):
+        (home / name).mkdir(parents=True)
+    settings = Settings(
+        home=home,
+        output=home / "out",
+        scales={4: True, 8: False},
+        backend="onnx",
+        device="cpu",
+        ffmpeg=False,
+        videos=False,
+        desktop=True,
+        models_folder=home / "models",
+    )
+    calls: list[tuple[str, Path, str]] = []
+    answers: list[list[str]] = []
+
+    def chooser(mode: str, start: Path, label: str) -> list[str]:
+        calls.append((mode, start, label))
+        return answers.pop(0) if answers else []
+
+    batches = Batches(make_enhancer, lambda scale: scale == 4, videos=False)
+    app = create_app(batches, settings, UiConfig(), token=TOKEN, chooser=chooser)
+    with TestClient(app, base_url="http://127.0.0.1:8101") as client:
+        client.headers["X-Facehall-Token"] = TOKEN
+        yield client, home, calls, answers
+
+
+def test_photos_only_info_places_and_listing(
+    desktop_ui: tuple[TestClient, Path, list[tuple[str, Path, str]], list[list[str]]],
+) -> None:
+    client, home, _, _ = desktop_ui
+    info = client.get("/api/info").json()
+    assert info["videos"] is False and info["desktop"] is True and info["ffmpeg"] is False
+    assert info["video_formats"] == [] and info["models_folder"] == str(home / "models")
+    assert [p["id"] for p in info["places"]] == ["home", "pictures"]
+    write_photo(home / "in" / "a.png")
+    (home / "in" / "clip.mp4").write_bytes(b"not a video")
+    (home / "in" / "sub").mkdir()
+    entries = client.get("/api/folder", params={"path": str(home / "in")}).json()["entries"]
+    assert [e["name"] for e in entries] == ["sub", "a.png"]
+    assert (
+        client.get("/api/thumbnail", params={"path": str(home / "in/clip.mp4")}).status_code == 415
+    )
+
+
+def test_photos_only_batches_leave_videos_out(
+    desktop_ui: tuple[TestClient, Path, list[tuple[str, Path, str]], list[list[str]]],
+) -> None:
+    client, home, _, _ = desktop_ui
+    write_photo(home / "in" / "a.png")
+    (home / "in" / "clip.mp4").write_bytes(b"not a video")
+    (home / "videos" / "only.mov").parent.mkdir()
+    (home / "videos" / "only.mov").write_bytes(b"not a video")
+    output = str(home / "out")
+    refused = client.post(
+        "/api/batches", json={"inputs": [str(home / "in/clip.mp4")], "output": output}
+    )
+    assert refused.status_code == 400 and "photos only" in refused.json()["detail"]
+    empty = client.post("/api/batches", json={"inputs": [str(home / "videos")], "output": output})
+    assert empty.status_code == 400 and "no photos" in empty.json()["detail"]
+    created = client.post("/api/batches", json={"inputs": [str(home / "in")], "output": output})
+    assert created.status_code == 201, created.text
+    batch = wait(client, created.json()["id"])
+    assert batch["status"] == "done"
+    assert [(i["name"], i["kind"]) for i in batch["items"]] == [("a.png", "image")]
+
+
+def test_native_dialogs(
+    desktop_ui: tuple[TestClient, Path, list[tuple[str, Path, str]], list[list[str]]],
+) -> None:
+    client, home, calls, answers = desktop_ui
+    photo = write_photo(home / "Pictures" / "a.jpg")
+    (home / "Pictures" / "clip.mp4").write_bytes(b"not a video")
+    (home / "Pictures" / "notes.txt").write_text("text")
+    answers.append([str(photo), str(home / "Pictures/clip.mp4"), str(home / "Pictures/notes.txt")])
+    answers[-1].append(str(home / "Pictures" / "gone.png"))
+    body = {
+        "mode": "files",
+        "start": str(home / "Pictures" / "missing" / "deeper"),
+        "label": "Фото",
+    }
+    chosen = client.post("/api/choose", json=body).json()
+    assert chosen == {"entries": [{"path": str(photo), "name": "a.jpg", "kind": "image"}]}
+    assert calls[-1] == ("files", home / "Pictures", "Фото")  # the nearest existing folder
+    answers.append([str(home / "Pictures")])
+    folder = client.post("/api/choose", json={"mode": "folder", "start": "relative/path"})
+    assert folder.json() == {"path": str(home / "Pictures")} and calls[-1][1] == home
+    assert client.post("/api/choose", json={"mode": "folder"}).json() == {"path": None}  # cancel
+    assert client.post("/api/choose", json={"mode": "save"}).status_code == 422
+
+
+def test_one_native_dialog_at_a_time(tmp_path: Path) -> None:
+    opened, answer = threading.Event(), threading.Event()
+
+    def chooser(mode: str, start: Path, label: str) -> list[str]:
+        opened.set()
+        assert answer.wait(10)
+        return []
+
+    settings = Settings(tmp_path, tmp_path, {4: True}, "onnx", "cpu", False, False, True)
+    app = create_app(Batches(make_enhancer), settings, UiConfig(), token=TOKEN, chooser=chooser)
+    with TestClient(app, base_url="http://127.0.0.1:8101") as client:
+        client.headers["X-Facehall-Token"] = TOKEN
+        first: list[int] = []
+        thread = threading.Thread(
+            target=lambda: first.append(
+                client.post("/api/choose", json={"mode": "files"}).status_code
+            )
+        )
+        thread.start()
+        assert opened.wait(10)
+        assert client.post("/api/choose", json={"mode": "folder"}).status_code == 409
+        answer.set()
+        thread.join(10)
+    assert first == [200]
+
+
+def test_the_web_interface_has_no_native_dialogs(ui: tuple[TestClient, Path]) -> None:
+    client, _ = ui
+    assert client.post("/api/choose", json={"mode": "files"}).status_code == 404
+    assert client.get("/api/info").json()["videos"] is True
+
+
+def test_nearest_folder(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    assert nearest_folder(str(tmp_path / "a" / "b" / "c"), tmp_path / "home") == tmp_path / "a"
+    assert nearest_folder("", tmp_path) == tmp_path
+    assert nearest_folder("relative", tmp_path) == tmp_path
+
+
+def test_system_programs_get_the_original_library_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert child_env() is None  # not frozen: the inherited environment
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/app/_internal")
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/usr/local/lib")
+    env = child_env()
+    assert env is not None and env["LD_LIBRARY_PATH"] == "/usr/local/lib"
+    assert "LD_LIBRARY_PATH_ORIG" not in env
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG")
+    env = child_env()
+    assert env is not None and "LD_LIBRARY_PATH" not in env
+
+
+def test_the_photo_texts_name_no_videos() -> None:
+    strings = json.loads((STATIC / "i18n.json").read_text(encoding="utf-8"))
+    for language, texts in strings.items():
+        variants = [key for key in texts if key.endswith(":photos")]
+        assert len(variants) >= 8, language
+        for key in variants:
+            assert key.removesuffix(":photos") in texts, key
+            assert not re.search(r"video|відео", texts[key], re.IGNORECASE), (language, key)

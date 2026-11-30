@@ -60,6 +60,19 @@ inference = [
 ]
 image-cpu = [{ include-group = "inference" }, "onnxruntime>=1.32.0"]
 image-gpu = [{ include-group = "inference" }, "onnxruntime-gpu[cuda,cudnn]>=1.32.0"]  # D35
+# The desktop app (`facehall desktop`, D45): the web interface in a window of its own, photos
+# only, ONNX Runtime on the CPU. Installed into an environment of its own and frozen with
+# PyInstaller (`scripts/build_desktop.py`). The window is pywebview: WebView2 on Windows, WebKit
+# on macOS, and Qt WebEngine (PySide6, LGPL) on Linux, where its GTK backend would have to be
+# compiled against the system's headers.
+desktop = [
+    { include-group = "inference" },
+    "onnxruntime>=1.32.0",
+    "pywebview>=6.2.1",
+    "qtpy>=2.4.3; sys_platform == 'linux'",
+    "pyside6>=6.12.0; sys_platform == 'linux'",
+    "pyinstaller>=6.22.3",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -94,7 +107,10 @@ files = ["src", "tests", "scripts"]
 
 # Packages without type information (no py.typed marker).
 [[tool.mypy.overrides]]
-module = ["onnxruntime", "onnxruntime.*", "pyarrow", "pyarrow.*", "torchvision", "torchvision.*"]
+module = [
+    "onnxruntime", "onnxruntime.*", "pyarrow", "pyarrow.*", "torchvision", "torchvision.*",
+    "webview", "webview.*",  # pywebview: in the desktop environment only (D45)
+]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

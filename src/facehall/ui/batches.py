@@ -144,14 +144,21 @@ class Batches:
     """The queue of batches and the worker thread that runs them.
 
     ``load(scale)`` returns the enhancer of a scale; it is called in the worker thread, once
-    per scale. ``available(scale)`` says whether a model of that scale is configured.
+    per scale. ``available(scale)`` says whether a model of that scale is configured. With
+    ``videos=False`` (the desktop app, D45) a batch takes photos only: a video given by itself
+    is refused, and the videos of an input folder are left out.
     """
 
     def __init__(
-        self, load: Callable[[int], Enhancer], available: Callable[[int], bool] | None = None
+        self,
+        load: Callable[[int], Enhancer],
+        available: Callable[[int], bool] | None = None,
+        *,
+        videos: bool = True,
     ) -> None:
         self.load = load
         self.available = available or (lambda _: True)
+        self.videos = videos
         self.enhancers: dict[int, Enhancer] = {}
         self.batches: dict[int, Batch] = {}
         self.lock = threading.Lock()
@@ -171,6 +178,10 @@ class Batches:
             raise ValueError(f"the quality must be in [1, 100], not {options.quality}")
         if not options.inputs:
             raise ValueError("choose photos, videos or a folder first")
+        if not self.videos:
+            for path in options.inputs:
+                if video.is_video(path):
+                    raise ValueError(f"{path.name}: videos are not supported here, photos only")
         for path in (*options.inputs, options.output):
             if not path.is_absolute():
                 raise ValueError(f"{path}: give an absolute path")
@@ -185,6 +196,10 @@ class Batches:
             overwrite=options.overwrite,
             exclude=options.output,
         )
+        if not self.videos:
+            jobs = [j for j in jobs if not video.is_video(j.source)]  # inside input folders
+            if not jobs:
+                raise ValueError("no photos found in the chosen folders")
         if any(video.is_video(j.source) for j in jobs):
             video.ffmpeg()  # an error now rather than for every video
         items = [

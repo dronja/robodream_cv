@@ -30,12 +30,8 @@ from PIL import Image
 from facehall import marking
 from facehall.align import CELEBA_TEMPLATE, Face
 from facehall.cli import main
-from facehall.export import export_checkpoint
-from facehall.models import build_model
 from facehall.pipeline import Enhancer, PipelineConfig, ServeConfig
 from facehall.serve import Busy, Worker, create_app, warm_up
-from facehall.train.checkpoint import save_checkpoint
-from facehall.train.config import experiment_to_dict, load_experiment
 
 # A face with 8 px between the eyes (the x4 input size), centred in a 64 x 64 photo.
 POINTS = CELEBA_TEMPLATE * 32 - 0.5 + 16.0
@@ -289,19 +285,6 @@ def test_serve_config_validation() -> None:
     for settings in cases:
         with pytest.raises(ValueError, match="serve"):
             ServeConfig(**settings)
-
-
-@pytest.fixture(scope="module")
-def onnx_x4(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    folder = tmp_path_factory.mktemp("models")
-    config = load_experiment(
-        "configs/train/srresnet_x4.yaml", ["model.residual_blocks=1", "model.channels=8"]
-    )
-    model = build_model(config.model, config.scale, config.data.hr_size // config.scale)
-    checkpoint = folder / "tiny-test" / "best.safetensors"
-    checkpoint.parent.mkdir()
-    save_checkpoint(checkpoint, model, {"config": experiment_to_dict(config), "run": "tiny-test"})
-    return export_checkpoint(checkpoint, folder / "x4.onnx").path
 
 
 def test_cli_serves_the_onnx_models(

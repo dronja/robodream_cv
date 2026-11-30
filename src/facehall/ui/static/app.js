@@ -47,11 +47,14 @@
     batches: new Map(),
     cards: new Map(),
     submitting: false,
+    choosing: false, // a native dialog of the desktop app is open
   };
 
   // --- text --------------------------------------------------------------------------------
 
+  // Photos only (the desktop app, D45): a string may have a variant "<key>:photos".
   function t(key, params = {}) {
+    if (info && info.videos === false && (strings[lang]?.[`${key}:photos`] ?? strings.en?.[`${key}:photos`])) key = `${key}:photos`;
     let text = strings[lang]?.[key] ?? strings.en?.[key] ?? key;
     if (typeof text === "object") {
       const rule = new Intl.PluralRules(lang).select(Number(params.n ?? 0));
@@ -323,7 +326,7 @@
     $("media-count").textContent = parts.join(", ");
     $("media-empty").hidden = state.media.length > 0;
     $("media-clear").hidden = state.media.length === 0;
-    $("media-ffmpeg").hidden = !(info && !info.ffmpeg && (counts.video || counts.dir));
+    $("media-ffmpeg").hidden = !(info && info.videos && !info.ffmpeg && (counts.video || counts.dir));
     renderEnhance();
   }
 
@@ -331,8 +334,8 @@
     state.media = [];
     renderMedia();
   });
-  $("add-files").addEventListener("click", () => openPicker("files"));
-  $("add-folder").addEventListener("click", () => openPicker("folder"));
+  $("add-files").addEventListener("click", () => choose("files"));
+  $("add-folder").addEventListener("click", () => choose("folder"));
 
   // --- settings ----------------------------------------------------------------------------
 
@@ -374,9 +377,12 @@
     $("scale-help").textContent = t(`scale.help.${s.scale}`);
     const missing = !info.scales[String(s.scale)];
     $("scale-missing").hidden = !missing;
-    $("scale-missing").textContent = t("scale.missing", { scale: s.scale });
+    $("scale-missing").textContent = info.desktop
+      ? t("scale.missing:desktop", { scale: s.scale, folder: info.models_folder })
+      : t("scale.missing", { scale: s.scale });
     renderSegmented("image-format", s.image_format);
     renderSegmented("video-format", s.video_format);
+    $("video-format-setting").hidden = !info.videos;
     $("quality-row").hidden = s.image_format === "png";
     $("quality").value = String(s.quality);
     $("quality-value").textContent = String(s.quality);
@@ -419,7 +425,7 @@
       renderSettings();
     });
   }
-  $("output-browse").addEventListener("click", () => openPicker("output"));
+  $("output-browse").addEventListener("click", () => choose("output"));
 
   $("enhance").addEventListener("click", async () => {
     const s = state.settings;
@@ -454,6 +460,37 @@
   });
 
   // --- the file dialog ---------------------------------------------------------------------
+
+  // The desktop app (D45) offers the system's own dialogs; the page's dialog is the fallback.
+  async function choose(mode) {
+    if (!info.desktop || state.choosing) return info.desktop ? undefined : openPicker(mode);
+    const start = mode === "output" ? state.settings.output : store.get("folder", info.home);
+    const body = { mode: mode === "files" ? "files" : "folder", start, label: t("picker.filter") };
+    state.choosing = true;
+    let result;
+    try {
+      result = await api("/api/choose", { method: "POST", body });
+    } catch (error) {
+      if (error.status === 404) openPicker(mode);
+      else fail(error);
+      return;
+    } finally {
+      state.choosing = false;
+    }
+    if (mode === "files") {
+      if (result.entries.length) {
+        store.set("folder", dirname(result.entries[0].path));
+        addMedia(result.entries);
+      }
+    } else if (result.path && mode === "folder") {
+      store.set("folder", result.path);
+      addMedia([{ path: result.path, kind: "dir", name: basename(result.path) }]);
+    } else if (result.path) {
+      state.settings.output = tilde(result.path);
+      saveSettings();
+      renderSettings();
+    }
+  }
 
   const picker = { mode: "files", path: "", parent: null, entries: [], selected: new Map(), loading: false };
 
@@ -862,7 +899,7 @@
     $("viewer-prev").disabled = position <= 0;
     $("viewer-next").disabled = position < 0 || position >= order.length - 1;
     const done = item.status === "done";
-    $("viewer-download").hidden = !done;
+    $("viewer-download").hidden = !done || info.desktop; // the desktop app: the files are on disk
     if (done) $("viewer-download").href = query("/api/file", { path: item.target, download: "true" });
     if (item.kind === "video" && viewer.tab === "faces") viewer.tab = "compare";
     for (const tab of $("viewer-tabs").querySelectorAll("[role=tab]")) {
